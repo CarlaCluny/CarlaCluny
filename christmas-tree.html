@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>雪落成树</title>
+<meta name="claude:search" content="全屏动态圣诞树：开场时漫天雪粒子盘旋飞舞，自下而上聚成一棵会呼吸发光的圣诞树。可拖动旋转、轻点吹散雪花、切换灯光配色、调节呼吸节奏并重播开场。An animated WebGL particle Christmas tree with breathing lights on a dark snowy forest night.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Ma+Shan+Zheng&display=swap">
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:#030d0d;color:#f3f7f2;font:16px/1.5 "PingFang SC","Noto Sans SC","Microsoft YaHei",system-ui,sans-serif;overflow:hidden}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}
+.ui{position:fixed;inset:auto 0 0;padding:0 clamp(16px,3vw,40px) clamp(16px,3vw,32px);display:flex;justify-content:space-between;align-items:flex-end;gap:12px 24px;pointer-events:none}
+.words{transition:opacity 1.8s,transform 1.8s}
+.words.wait{opacity:0;transform:translateY(12px)}
+h1{margin:0;font:400 clamp(40px,6vw,52px)/1.05 "Ma Shan Zheng","STKaiti","KaiTi",serif}
+p{margin:6px 0 0;font-size:14px;color:#b9cbc4}
+.bar{display:flex;align-items:center;gap:8px 16px;pointer-events:auto}
+fieldset{border:0;margin:0;padding:0;display:flex;gap:4px}
+legend{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+fieldset label{position:relative;cursor:pointer}
+fieldset input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer}
+fieldset span,button{display:flex;align-items:center;height:44px;padding:0 14px;border-radius:22px;font-size:15px;white-space:nowrap}
+fieldset span{color:#b9cbc4}
+fieldset input:checked+span{background:#f3f7f22b;color:#fff}
+.pace{display:flex;align-items:center;gap:10px;font-size:15px;color:#b9cbc4;white-space:nowrap;height:44px}
+.pace input{width:96px;height:44px;margin:0;accent-color:#e9423a}
+button{border:0;background:#c9252b;color:#fff;font-family:inherit;cursor:pointer}
+button:hover{background:#dc343a}
+:focus-visible,fieldset input:focus-visible+span{outline:2px solid #fff;outline-offset:2px}
+@media(max-width:860px){
+ .ui{flex-direction:column;align-items:center;text-align:center}
+ .bar{flex-wrap:wrap;justify-content:center}
+}
+@media(prefers-reduced-motion:reduce){.words{transition:none}}
+</style>
+</head>
+<body>
+<canvas id="c" role="img" aria-label="由雪粒子组成、灯光缓缓呼吸的圣诞树"></canvas>
+<div class="ui">
+  <div class="words wait" id="words"><h1>圣诞快乐</h1><p id="tip">拖动旋转，轻点吹起雪花</p></div>
+  <div class="bar">
+    <fieldset id="pal"><legend>灯光配色</legend>
+      <label><input type="radio" name="pal" id="pal-warm" value="warm" checked><span>暖金</span></label>
+      <label><input type="radio" name="pal" id="pal-color" value="color"><span>七彩</span></label>
+      <label><input type="radio" name="pal" id="pal-ice" value="ice"><span>冰雪</span></label>
+    </fieldset>
+    <label class="pace" for="pace">呼吸节奏<input type="range" id="pace" min="0.4" max="2.4" step="0.1" value="1"></label>
+    <button id="replay" type="button">重播开场</button>
+  </div>
+</div>
+
+<script id="vs" type="x-shader/x-vertex">
+precision highp float;
+attribute vec3 aT;  // 在树上的归宿
+attribute vec3 aC;  // 颜色；灯饰类只用 x 作配色编号
+attribute vec4 aS;  // 大小, 种类, 随机数, 起飞时刻
+attribute vec4 aR;  // 雪中半径, 雪中高度, 下落速度, 相位
+uniform float uT,uB,uYaw,uPuff,uPx,uCap;
+uniform vec3 uCam;  // 距离, 视线高度, 俯角
+uniform vec2 uP;    // 投影缩放
+uniform vec3 uPal[4];
+varying vec3 vC; varying float vK; varying float vA;
+const float H=6.4;
+// 呼吸灯曲线：吸气快、呼气慢，比正弦更像呼吸
+float breath(float x){return (exp(sin(x))-.3679)/2.3504;}
+void main(){
+  float k=aS.y, seed=aS.z, d=aS.w;
+  float amb=step(6.5,k);
+  float x=clamp((uT-d)/2.6,0.,1.);
+  float e=x*x*x*(x*(x*6.-15.)+10.)*(1.-amb);
+
+  // 自由飘雪；起飞后不再循环，避免跳变
+  float tf=mix(min(uT,d),uT,amb);
+  float y0=mod(aR.y-aR.z*tf,H)-.4-aR.z*max(uT-d,0.)*(1.-amb);
+  float r1=length(aT.xz), a1=atan(aT.z,aT.x);
+  float free=1.-e;
+  // 柱坐标插值：收拢时自然形成旋涡
+  float r=mix(aR.x,r1,e)+sin(e*3.1416)*(.25+.55*seed);
+  float a=a1-free*(5.+2.*seed)+sin(uT*.5+aR.w)*.12*free;
+  float y=mix(y0,aT.y,e)+sin(e*3.1416)*.3*(seed-.3);
+  a+=amb*sin(uT*.25+aR.w)*.15;
+
+  // 飞行途中向三条旋臂聚拢，形成看得见的雪旋涡
+  float fly=sin(e*3.1416)*(1.-amb);
+  a+=fly*.36*sin(3.*(a+y*.85-uT*.9));
+
+  // 轻点时的风
+  float gust=uPuff*(.25+seed)*(1.-amb*.5);
+  if(k>3.5&&k<5.5) gust*=.15;
+  r+=gust*.9; a+=gust*.8; y+=gust*(.35*sin(aR.w*3.)+.25);
+
+  float yaw=(k>3.5&&k<5.5)?0.:uYaw+uT*.16*(1.-amb*.7);
+  vec3 p=vec3(cos(a+yaw)*r,y,sin(a+yaw)*r);
+  if(k>3.5&&k<5.5&&e>0.) p=mix(p,aT+vec3(0.,0.,gust),smoothstep(.6,1.,e));
+
+  float h=clamp(aT.y/3.1,0.,1.);
+  float B=breath(uB-h*1.6);
+  float lit=smoothstep(0.,.7,uT-6.5-h*1.3);
+  float flash=lit*exp(-max(uT-7.2-h*1.3,0.)*2.2);
+
+  vec3 c=aC; float size=aS.x, al=1.;
+  float side=mix(.28,1.,smoothstep(-.9,.9,p.z));
+  if(k<.5){
+    c*=side*(.62+.55*lit*B);
+  }else if(k<1.5){
+    float run=pow(.5+.5*sin(h*22.-uB*1.6),6.);
+    c=uPal[0]*side*mix(.25,.45+.55*B+1.5*run,lit);
+    size*=1.+run*.7*lit;
+  }else if(k<2.5){
+    float b=breath(uB-h*1.6+aR.w*.35);
+    c=uPal[int(aC.x+.5)]*side*mix(.12,.22+1.05*b+flash,lit);
+    size*=mix(.55,.7+.6*b+.5*flash,lit);
+  }else if(k<3.5){
+    c=uPal[int(aC.x+.5)]*side*(.45+.5*B*lit);
+  }else if(k<4.5){
+    c=mix(vec3(.5),uPal[0]*1.1+.12,lit)*(.4+.35*B);
+  }else if(k<5.5){
+    c=(uPal[0]*.8+.2)*lit*(.45+.55*B+1.6*flash); size*=.75+.35*B+1.1*flash;
+  }else if(k<6.5){
+    float rr=length(p.xz);
+    float wave=breath(uB-1.2-rr*1.5);
+    vec3 warm=(uPal[0]*.6+uPal[1]*.4);
+    c*=.3+.25*smoothstep(4.5,0.,rr);
+    c+=warm*lit*wave*.6*exp(-rr*rr*.22);
+    al=smoothstep(4.6,2.4,rr);
+  }else{
+    al=smoothstep(-.4,.2,y)*smoothstep(6.,5.2,y);
+  }
+  // 飞行中是白雪，落定后才显出本色
+  if(k<6.5){
+    float w=1.-smoothstep(.75,1.,e);
+    float isBig=step(1.5,k)*step(k,3.5)+step(4.5,k)*step(k,5.5);
+    c=mix(c,vec3(.72,.82,.84)*(.55+.45*seed),w);
+    size=mix(size,.02+.022*seed*seed,w*max(isBig,.75));
+    vK=w>.5?0.:k;
+  }else vK=0.;
+  vA=al*smoothstep(0.,1.4,uT+seed*.6);
+
+  // 相机
+  vec3 q=vec3(p.x,p.y-uCam.y,p.z);
+  float cp=cos(uCam.z), sp=sin(uCam.z);
+  q=vec3(q.x,q.y*cp-q.z*sp,q.y*sp+q.z*cp);
+  float z=max(uCam.x-q.z,.05);
+  gl_Position=vec4(q.x*uP.x,q.y*uP.y,z*.5,z);
+  float px=size*uPx/z;
+  vA*=min(px/1.4,1.);           // 亚像素的雪用亮度表示大小，避免闪烁
+  gl_PointSize=clamp(px,1.4,uCap);
+  vA*=smoothstep(.3,1.6,z);
+  vC=c;
+}
+</script>
+<script id="fs" type="x-shader/x-fragment">
+precision mediump float;
+varying vec3 vC; varying float vK; varying float vA;
+void main(){
+  vec2 p=gl_PointCoord*2.-1.; float r=length(p); vec3 c;
+  if(vK>4.5&&vK<5.5){                       // 树顶星芒
+    float f=max(1.-r,0.);
+    float ray=exp(-abs(p.x)*42.)*pow(max(1.-abs(p.y),0.),3.)+exp(-abs(p.y)*42.)*pow(max(1.-abs(p.x),0.),3.);
+    c=vC*(pow(f,4.)*.8+ray*.75);
+  }else if(vK>2.5&&vK<3.5){                 // 玻璃彩球
+    float m=smoothstep(1.,.9,r);
+    float rim=pow(min(r,1.),5.);
+    float hi=exp(-dot(p-vec2(-.36,-.4),p-vec2(-.36,-.4))*22.);
+    float dif=clamp(.55-dot(p,vec2(.4,.5)),.08,1.);
+    c=(vC*(dif+rim*.4)+vec3(hi*.75))*m;
+  }else if(vK>1.5&&vK<2.5){                 // 呼吸灯：亮芯 + 光晕
+    float f=max(1.-r,0.);
+    float core=smoothstep(.2,.05,r);
+    c=vC*(f*f*f*.55+core)+core*vC.g*vec3(.35);
+  }else{
+    float f=smoothstep(1.,.15,r); c=vC*f;
+  }
+  gl_FragColor=vec4(c*vA,1.);
+}
+</script>
+<script id="bv" type="x-shader/x-vertex">
+attribute vec2 a; varying vec2 v; void main(){v=a;gl_Position=vec4(a,0.,1.);}
+</script>
+<script id="bf" type="x-shader/x-fragment">
+precision highp float;
+varying vec2 v; uniform vec2 uR; uniform float uLit,uBr,uHz; uniform vec3 uGlow; uniform vec2 uMid;
+float h1(float n){return fract(sin(n*127.1)*43758.5);}
+float pines(vec2 p,float w,float s){          // 远处松林剪影
+  float m=0.;
+  for(int j=-1;j<2;j++){
+    float i=floor(p.x/w)+float(j);
+    float cx=(i+.5+(h1(i+s)-.5)*.7)*w, h=w*(1.5+2.*h1(i*1.7+s));
+    float t=1.-p.y/h;
+    float saw=fract(p.y/h*5.);
+    float hw=w*.52*t*(1.12-.4*saw);
+    m=max(m,smoothstep(.004,-.004,abs(p.x-cx)-hw)*step(0.,t));
+  }
+  return m;
+}
+void main(){
+  float asp=uR.x/uR.y; vec2 p=vec2(v.x*asp,v.y);
+  float y=p.y-uHz;
+  vec3 c=mix(vec3(.030,.105,.105),vec3(.008,.036,.040),smoothstep(0.,1.5,y));
+  float hill=.05*sin(p.x*1.3+1.)+.025*sin(p.x*3.1);
+  float f1=pines(vec2(p.x,y+.02-hill),.12,3.);
+  c=mix(c,vec3(.018,.070,.071),f1*step(0.,y+.1));
+  float f2=pines(vec2(p.x+.3,y+.09-hill*.5),.21,9.);
+  c=mix(c,vec3(.009,.040,.042),f2);
+  float g=smoothstep(.012,-.012,y+.07-hill*.5);
+  c=mix(c,mix(vec3(.040,.115,.118),vec3(.010,.036,.040),smoothstep(-.05,-1.1,y)),g);
+  vec2 q=(p-uMid)/vec2(.75,1.);
+  c+=uGlow*uLit*(.05+.20*uBr)*exp(-dot(q,q)*2.6);
+  vec2 s=vec2(p.x,(y+.2)*3.2);
+  c+=uGlow*uLit*(.03+.12*uBr)*exp(-dot(s,s)*2.2)*g;
+  c+=(fract(sin(dot(gl_FragCoord.xy,vec2(12.98,78.23)))*43758.5)-.5)/200.;
+  gl_FragColor=vec4(c,1.);
+}
+</script>
+<script>
+{
+const $=i=>document.getElementById(i), cv=$('c'), R=Math.random, TAU=Math.PI*2;
+const gl=cv.getContext('webgl',{alpha:false,antialias:false,powerPreference:'high-performance'});
+const still=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const DONE=12;                                  // 开场完全结束的时刻
+const S=window.tree={t:still?DONE:0,b:1.6,yaw:0,vy:0,puff:0,pv:0,run:!still};
+
+const PAL={
+  warm:[[1,.66,.22],[.95,.13,.10],[1,.42,.10],[1,.86,.62]],
+  color:[[1,.70,.20],[1,.12,.16],[.12,.50,1],[.15,.90,.40]],
+  ice:[[.55,.86,1],[.25,.55,1],[.90,.97,1],[.35,.92,.90]]
+};
+let goal=PAL.warm.flat(), pal=new Float32Array(goal);
+
+// ---------- 造树 ----------
+const data=[];
+const add=(x,y,z,c,size,kind,delay)=>data.push(x,y,z,...c,size,kind,R(),delay,
+  Math.sqrt(R())*4.6,R()*6.4,.25+R()*.45,R()*TAU);
+const when=y=>1.5+y/3.1*2.7+R()*.8;             // 自下而上聚拢
+const small=Math.min(innerWidth,innerHeight)<560, Q=small?.75:1;
+const BOT=.42, TOP=3.02, RAD=1.26;
+const env=y=>RAD*Math.pow(Math.max(1-(y-BOT)/(TOP-BOT),0),.86);
+const tips=[];
+
+const TIERS=17;
+for(let i=0;i<TIERS;i++){
+  const f=i/TIERS, y=BOT+.16+(TOP-BOT-.12)*Math.pow(f,.93), L=env(y-.1)+.05;
+  const n=Math.round(9+17*(1-f)), off=R()*TAU;
+  for(let j=0;j<n;j++){
+    const a=off+j/n*TAU+(R()-.5)*.16, l=L*(.86+R()*.2), m=Math.round((22+62*l)*Q);
+    const at=s=>[l*s, y+.05*s-.27*l*s*s+.07*l*s**4];
+    for(let q=0;q<m;q++){
+      const s=Math.pow(R(),.62), [r,h]=at(s), w=.02+.10*(1-s)*l+.035;
+      const o=(R()-.5)*2*w, dn=-R()*(w*.9+.09*f), ca=Math.cos(a), sa=Math.sin(a);
+      const frost=R()<.10+.3*s*s&&dn>-w*.4, g=.45+.55*s;
+      const c=frost?[.62*g,.78*g,.76*g]:[(.03+.07*R())*g,(.26+.26*R())*g,(.15+.12*R())*g];
+      const py=h+dn+.02;
+      add(ca*r-sa*o,py,sa*r+ca*o,c,.016+R()*.018,0,when(py));
+    }
+    const [r,h]=at(1); tips.push([Math.cos(a)*r,h-.02,Math.sin(a)*r]);
+  }
+}
+for(let i=0;i<5200*Q;i++){                      // 填满层间空隙，树尖收拢到星星
+  const f=Math.pow(R(),.62), y=BOT+.22+(3.12-BOT-.22)*f, a=R()*TAU;
+  const L=Math.max(1.12*(1-f),.012), s=Math.sqrt(R()), r=L*s*(.9+.12*Math.sin(a*9+y*21));
+  const g=.4+.6*s, c=R()<.12?[.6*g,.76*g,.74*g]:[(.03+.07*R())*g,(.24+.26*R())*g,(.14+.12*R())*g];
+  add(Math.cos(a)*r,y-.12*s*L,Math.sin(a)*r,c,.016+R()*.018,0,when(y));
+}
+for(let i=0;i<900*Q;i++){                       // 树干
+  const a=R()*TAU,y=R()*.62,r=.10+.03*(1-y); const g=.5+R()*.5;
+  add(Math.cos(a)*r,y,Math.sin(a)*r,[.32*g,.17*g,.09*g],.022,0,when(0));
+}
+for(let i=0,n=5200*Q;i<n;i++){                  // 螺旋光带
+  const f=i/n, y=BOT+.08+(TOP-BOT-.18)*f, a=-TAU*5.5*Math.pow(f,.85);
+  const r=env(y)*1.0+.05, j=()=>(R()-.5)*.035;
+  add(Math.cos(a)*r+j(),y-.06+j(),Math.sin(a)*r+j(),[0,0,0],.012+R()*.012,1,when(y)+.5);
+}
+tips.sort(()=>R()-.5);
+tips.forEach(([x,y,z],i)=>{                     // 彩球与呼吸灯
+  if(i<44) add(x*.97,y-.07,z*.97,[i%4,0,0],.11+.05*(1-y/3),3,when(y)+.7);
+  else if(i<250) add(x*1.02,y,z*1.02,[i%4,0,0],.20+R()*.12,2,when(y)+.7);
+});
+const SY=3.2;                                   // 树顶星
+for(let i=0;i<1100*Q;i++){
+  const a=R()*TAU, u=((a/TAU*5)%1), e=Math.abs(u-.5)*2;
+  const A=.21,Bk=.088, k=Math.PI/5, th=(1-e)*k;
+  const edge=A*Bk*Math.sin(k)/(Bk*Math.sin(k-th)+A*Math.sin(th));
+  const r=edge*Math.pow(R(),.4), aa=a+Math.PI/2;
+  add(Math.cos(aa)*r,SY+Math.sin(aa)*r,(R()-.5)*.07*(1-r/A),[1,1,1],.018,4,4.4+R()*.8);
+}
+add(0,SY,0,[1,1,1],1.7,5,4.6);
+for(let i=0;i<8500*Q;i++){                      // 雪地
+  const a=R()*TAU, r=Math.pow(R(),.62)*4.6, g=.5+R()*.5;
+  const y=.05*Math.exp(-r*r*2)+.02*Math.sin(r*4+a*3)+R()*.015-.02;
+  add(Math.cos(a)*r,y,Math.sin(a)*r,[.5*g,.66*g,.68*g],.016+R()*.02,6,.9+R()*2.2);
+}
+for(let i=0;i<1300*Q;i++)                       // 一直飘落的雪
+  add(Math.cos(i)*2,0,Math.sin(i)*2,[.62,.74,.76],.014+Math.pow(R(),4)*.05,7,0);
+
+// ---------- WebGL ----------
+if(!gl){ $('words').classList.remove('wait'); $('tip').textContent='这个浏览器没有开启 WebGL，无法显示动态圣诞树。'; }
+else{
+const N=data.length/14, arr=new Float32Array(data), W=['uT','uB','uYaw','uPuff','uPx','uCap','uCam','uP','uPal'];
+let P,BP,u,bu,buf,quad,cap;
+const prog=(a,b)=>{
+  const p=gl.createProgram();
+  for(const [id,t] of [[a,gl.VERTEX_SHADER],[b,gl.FRAGMENT_SHADER]]){
+    const s=gl.createShader(t); gl.shaderSource(s,$(id).textContent.trim()); gl.compileShader(s);
+    if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)&&!gl.isContextLost()) console.error(id,gl.getShaderInfoLog(s));
+    gl.attachShader(p,s);
+  }
+  gl.linkProgram(p); return p;
+};
+const locs=(p,n)=>Object.fromEntries(n.map(k=>[k,gl.getUniformLocation(p,k)]));
+const setup=()=>{
+  P=prog('vs','fs'); BP=prog('bv','bf');
+  u=locs(P,W); bu=locs(BP,['uR','uLit','uBr','uHz','uGlow','uMid']);
+  buf=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,buf); gl.bufferData(gl.ARRAY_BUFFER,arr,gl.STATIC_DRAW);
+  quad=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,quad);
+  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+  cap=gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1];
+};
+setup();
+cv.addEventListener('webglcontextlost',e=>e.preventDefault());
+cv.addEventListener('webglcontextrestored',setup);
+
+let w=0,h=0,D=8,look=1.6; const F=1/Math.tan(.30), PITCH=.09;
+const size=()=>{
+  const r=Math.min(devicePixelRatio||1,2); w=innerWidth; h=innerHeight;
+  cv.width=w*r; cv.height=h*r;
+  // 窄屏时底部留给文字与控件，树整体上移
+  const ui=document.querySelector('.ui').offsetHeight, foot=w<=860?Math.min(ui/h,.42):.05;
+  D=Math.max(3.95*F/2/(1-foot)*1.02, 3.05*F/2/(w/h))+.6;
+  const span=2*D/F;
+  look=Math.max(1.72-span*foot/2, 1.72-span*.25);
+  if(!S.run) draw();
+};
+const breath=x=>(Math.exp(Math.sin(x))-.3679)/2.3504;
+
+function draw(){
+  if(gl.isContextLost()) return;
+  const asp=w/h, lit=Math.min(Math.max((S.t-6.5)/1.6,0),1);
+  const Y=y=>{const q=y-look;return q*Math.cos(PITCH)*F/(D-q*Math.sin(PITCH));};
+  gl.viewport(0,0,cv.width,cv.height);
+  gl.disable(gl.BLEND); gl.useProgram(BP);
+  gl.bindBuffer(gl.ARRAY_BUFFER,quad); gl.enableVertexAttribArray(0);
+  const qa=gl.getAttribLocation(BP,'a'); gl.enableVertexAttribArray(qa); gl.vertexAttribPointer(qa,2,gl.FLOAT,false,0,0);
+  gl.uniform2f(bu.uR,cv.width,cv.height); gl.uniform1f(bu.uLit,lit); gl.uniform1f(bu.uBr,breath(S.b-.9));
+  gl.uniform1f(bu.uHz,Y(0)+.26); gl.uniform2f(bu.uMid,0,Y(1.5));
+  gl.uniform3f(bu.uGlow,...[0,1,2].map(i=>pal[i]*.6+pal[i+3]*.4));
+  gl.drawArrays(gl.TRIANGLES,0,3);
+
+  gl.useProgram(P); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE,gl.ONE);
+  gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+  let o=0;
+  for(const [n,c] of [['aT',3],['aC',3],['aS',4],['aR',4]]){
+    const l=gl.getAttribLocation(P,n); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l,c,gl.FLOAT,false,56,o); o+=c*4;
+  }
+  gl.uniform1f(u.uT,S.t); gl.uniform1f(u.uB,S.b); gl.uniform1f(u.uYaw,S.yaw); gl.uniform1f(u.uPuff,S.puff);
+  gl.uniform1f(u.uPx,cv.height*F/2); gl.uniform1f(u.uCap,cap);
+  gl.uniform3f(u.uCam,D,look,PITCH); gl.uniform2f(u.uP,F/asp,F); gl.uniform3fv(u.uPal,pal);
+  gl.drawArrays(gl.POINTS,0,N);
+}
+S.draw=draw;
+
+let last=0;
+function frame(now){
+  if(!S.run) return;
+  const dt=Math.min((now-last)/1000||0,.05); last=now;
+  S.t+=dt; S.b+=dt*1.5*$('pace').value;
+  if(!drag){ S.yaw+=S.vy*dt; S.vy*=Math.exp(-dt*2.2); }
+  S.pv+=(-S.puff*7-S.pv*4.2)*dt; S.puff+=S.pv*dt;
+  const k=1-Math.exp(-dt*3); for(let i=0;i<12;i++) pal[i]+=(goal[i]-pal[i])*k;
+  $('words').classList.toggle('wait',S.t<7.4);
+  draw(); requestAnimationFrame(frame);
+}
+const start=()=>{ if(!S.run){S.run=true; last=performance.now(); requestAnimationFrame(frame);} };
+
+// ---------- 交互 ----------
+let drag=null;
+cv.addEventListener('pointerdown',e=>{ if(drag) return; drag={id:e.pointerId,x:e.clientX,m:0,t:e.timeStamp}; S.vy=0; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener('pointermove',e=>{
+  if(!drag||e.pointerId!==drag.id) return;
+  const dx=e.clientX-drag.x, dt=Math.max((e.timeStamp-drag.t)/1000,.004);
+  drag.x=e.clientX; drag.t=e.timeStamp; drag.m+=Math.abs(dx);
+  S.yaw-=dx*.008; S.vy=Math.max(-6,Math.min(6,-dx*.008/dt));
+  if(!S.run) draw();
+});
+const up=e=>{
+  if(!drag||e.pointerId!==drag.id) return;
+  if(e.type==='pointerup'&&drag.m<6&&S.run) S.pv+=5;
+  if(e.timeStamp-drag.t>90) S.vy=0;
+  drag=null;
+};
+cv.addEventListener('pointerup',up); cv.addEventListener('pointercancel',up);
+$('pal').addEventListener('change',e=>{ goal=PAL[e.target.value].flat(); if(!S.run){pal.set(goal);draw();} });
+$('replay').addEventListener('click',()=>{ S.t=0; S.puff=S.pv=S.vy=0; $('replay').textContent='重播开场'; start(); });
+
+addEventListener('resize',size); size();
+if(still){ $('words').classList.remove('wait'); $('replay').textContent='播放动画'; draw(); }
+else requestAnimationFrame(n=>{last=n;frame(n);});
+}
+}
+</script>
+</body>
+</html>

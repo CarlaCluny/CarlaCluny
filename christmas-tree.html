@@ -278,12 +278,41 @@ void main(){
   gl_FragColor=vec4(c,1.);
 }
 </script>
+<script id="wv" type="x-shader/x-vertex">
+precision highp float;
+attribute vec4 aD; attribute vec2 aL;          // 方向+随机数, (拖尾滞后, 是否升空弹)
+uniform vec4 uO; uniform vec3 uB0,uC1,uC2,uCam; uniform vec2 uP; uniform float uA,uPx,uWil;
+varying vec3 vC; varying float vPx;
+void main(){
+  vec3 p; float sz,al; vec3 c;
+  if(aL.y>.5){                                  // 升空：a 从 -1 到 0
+    float k=clamp(uA+1.-aL.x*2.2,0.,1.), e=1.-(1.-k)*(1.-k);
+    p=mix(uB0,uO.xyz,e)+vec3(aD.xy*.05*aL.x*6.,0.); al=step(uA,.0)*step(.001,k)*(1.-aL.x*4.)*1.5; sz=.09; c=vec3(1.,.78,.42);
+  }else{                                        // 绽放：空气阻力 + 重力 + 拖尾
+    float a=uA-aL.x*mix(1.,2.6,uWil), life=mix(1.9,2.9,uWil)*(.75+.35*aD.w);
+    float b=max(a,0.);
+    p=uO.xyz+aD.xyz*uO.w*(1.-exp(-2.8*b))-vec3(0.,uO.w*mix(.10,.20,uWil)*b*b,0.);
+    float f=clamp(1.-uA/life,0.,1.), tail=1.-aL.x/.20;
+    al=step(0.,a)*pow(f,.7)*tail*tail*1.45; sz=.105*(.4+.6*tail)*sqrt(uO.w);
+    float tw=step(.55,uA/life)*step(.45,aD.w); al*=mix(1.,.25+1.5*step(.5,fract(uA*9.+aD.w*13.)),tw);  // 末段闪烁
+    c=mix(uC1,uC2,smoothstep(.25,.9,uA/life))+vec3(.8)*exp(-uA*10.);
+  }
+  vec3 q=vec3(p.x,p.y-uCam.y,p.z); float cp=cos(uCam.z),sp=sin(uCam.z);
+  q=vec3(q.x,q.y*cp-q.z*sp,q.y*sp+q.z*cp); float z=uCam.x-q.z;
+  gl_Position=al<=0.?vec4(2.,2.,2.,1.):vec4(q.xy*uP,((z-1.)/24.*2.-1.)*z,z);
+  vPx=max(sz*uPx/z,2.); gl_PointSize=vPx; vC=c*al;
+}
+</script>
+<script id="wf" type="x-shader/x-fragment">
+precision highp float; varying vec3 vC; varying float vPx;
+void main(){ float r=length(gl_PointCoord*2.-1.), f=max(1.-r,0.); gl_FragColor=vec4(vC*(f*f*.45+smoothstep(.45,.2,r)),1.); }
+</script>
 <script id="bv" type="x-shader/x-vertex">
 attribute vec2 a; varying vec2 v; void main(){v=a;gl_Position=vec4(a,0.,1.);}
 </script>
 <script id="bf" type="x-shader/x-fragment">
 precision highp float;
-varying vec2 v; uniform vec2 uR; uniform float uLit,uBr,uHz; uniform vec3 uGlow; uniform vec2 uMid;
+varying vec2 v; uniform vec2 uR; uniform float uLit,uBr,uHz; uniform vec3 uGlow,uFw; uniform vec2 uMid,uFp;
 float h1(float n){return fract(sin(n*127.1)*43758.5);}
 float pines(vec2 p,float w,float s){          // 远处松林剪影
   float m=0.;
@@ -310,6 +339,7 @@ void main(){
   c=mix(c,mix(vec3(.040,.115,.118),vec3(.010,.036,.040),smoothstep(-.05,-1.1,y)),g);
   vec2 q=(p-uMid)/vec2(.75,1.);
   c+=uGlow*uLit*(.05+.12*uBr)*exp(-dot(q,q)*2.6);
+  vec2 fw=p-uFp; c+=uFw*(.24*exp(-dot(fw,fw)*2.2)*(1.-g)*(1.-.75*f2)+.055*g);   // 烟花照亮夜空与雪地
   vec2 s=vec2(p.x,(y+.2)*3.2);
   c+=uGlow*uLit*(.03+.12*uBr)*exp(-dot(s,s)*2.2)*g;
   c+=(fract(sin(dot(gl_FragCoord.xy,vec2(12.98,78.23)))*43758.5)-.5)/200.;
@@ -322,7 +352,7 @@ const $=i=>document.getElementById(i), cv=$('c'), R=Math.random, TAU=Math.PI*2;
 const gl=cv.getContext('webgl',{alpha:false,antialias:true,powerPreference:'high-performance'});
 const still=matchMedia('(prefers-reduced-motion:reduce)').matches;
 const DONE=17;                                  // 开场完全结束的时刻
-const S=window.tree={t:still?DONE:0,b:1.6,yaw:0,vy:0,puff:0,pv:0,run:!still,turn:0,jump:0,jv:0,q:1};
+const S=window.tree={t:still?DONE:0,b:1.6,yaw:0,vy:0,puff:0,pv:0,run:!still,turn:0,jump:0,jv:0,q:1,egg:-9,fw:[]};
 
 const PAL={
   warm:[[1,.66,.22],[.95,.13,.10],[1,.42,.10],[1,.86,.62]],
@@ -495,6 +525,7 @@ lathe([[.02,0],[.19,.015],[.245,.14],[.225,.29],[.14,.41],[.058,.465],[.09,.52],
 ring([.50,.465,-.16],.062,.9,.016,GO,GLOSS,0);
 const gift=(x,z,q,h,c,k,yw)=>{ box([x,h,z],[q,h,q],c,CLOTH,0,yw); box([x,h,z],[q*.17,h*1.015,q*1.015],k,GLOSS,0,yw); box([x,h,z],[q*1.015,h*1.015,q*.17],k,GLOSS,0,yw);
   for(const t of [-1,1]) ell([x+t*q*.36,h*2+q*.17,z],[q*.38,q*.17,q*.2],k,GLOSS,0,t*.4,16); };
+mark('gifts');
 gift(.46,.20,.105,.085,[.06,.42,.24],GO,.35);
 gift(.66,.06,.085,.12,RED,WH,-.3);
 mark('shadow');
@@ -543,7 +574,7 @@ else{
 const recs=[]; for(let i=0;i<data.length;i+=14) recs.push(data.slice(i,i+14));
 const solid=q=>[0,3,4,8].includes(q[7]), A1=recs.filter(solid), A2=recs.filter(q=>!solid(q));
 const N1=A1.length, N=recs.length, arr=new Float32Array([A1,A2].flat(2)), W=['uSolid','uLan','uT','uB','uYaw','uPuff','uPx','uCap','uCam','uP','uPal'];
-let P,BP,MP,u,bu,mu,buf,mbuf,tbuf,quad,cap,msaa;
+let P,BP,MP,WP,wu,wbuf,u,bu,mu,buf,mbuf,tbuf,quad,cap,msaa;
 const prog=(a,b)=>{
   const p=gl.createProgram();
   for(const [id,t] of [[a,gl.VERTEX_SHADER],[b,gl.FRAGMENT_SHADER]]){
@@ -554,14 +585,60 @@ const prog=(a,b)=>{
   gl.linkProgram(p); return p;
 };
 const locs=(p,n)=>Object.fromEntries(n.map(k=>[k,gl.getUniformLocation(p,k)]));
+// ---------- 彩蛋：点礼盒放烟花 ----------
+const fwData=[], fwPart={};                        // 每种花型一段：方向 × 7 层拖尾
+const shape=(k,n,f)=>{ fwPart[k]=[fwData.length/6]; for(let i=0;i<n;i++){ const d=f(i/n,i),q=R(); for(let j=0;j<7;j++) fwData.push(...d,q,j*.027,0); } fwPart[k].push(fwData.length/6-fwPart[k][0]); };
+const ball=(i,n)=>{const y=1-2*(i+.5)/n,a=i*2.39996,q=Math.sqrt(1-y*y);return [q*Math.cos(a),y,q*Math.sin(a)];};
+shape('ball',260,(f,i)=>ball(i,260));
+shape('double',290,(f,i)=>i<200?ball(i,200):ball(i-200,90).map(v=>v*.5));
+shape('ring',150,(f,i)=>i<90?[Math.cos(f*TAU/.6),.38*Math.sin(f*TAU/.6),.9*Math.sin(f*TAU/.6)]:ball(i-90,60).map(v=>v*.55));
+shape('heart',120,f=>{const a=f*TAU;return [Math.sin(a)**3*.95,(13*Math.cos(a)-5*Math.cos(2*a)-2*Math.cos(3*a)-Math.cos(4*a))/16+.1,0];});
+shape('star',130,f=>{const x=f*10,i=Math.floor(x),k=x-i,P=j=>{const a=Math.PI/2+j*Math.PI/5,q=j%2?.42:1.05;return [q*Math.cos(a),q*Math.sin(a)];},A=P(i),B=P(i+1);return [A[0]+(B[0]-A[0])*k,A[1]+(B[1]-A[1])*k,0];});
+fwPart.rocket=[fwData.length/6,36]; for(let i=0;i<36;i++) fwData.push(R()-.5,R()-.5,0,R(),i/36*.24,1);
+const fwArr=new Float32Array(fwData);
+const FC=[[1,.25,.22],[1,.72,.25],[.25,.95,.50],[.35,.70,1],[.80,.45,1],[1,.45,.70],[1,.92,.75]];
+const celebrate=()=>{
+  S.egg=S.t; S.fw=S.fw.filter(f=>S.t-f.t<3.2);
+  if(S.fw.length>26) return;                       // 连点时限量，保证流畅
+  const g=place(santaAt(S.t),[.52,.3,.14]);
+  S.fw.push({t:S.t+.05,o:g,s:.42,k:'ball',a:FC[1],b:FC[6],w:0,near:1});
+  const asp=w/h, kinds=['ball','heart','ring','double','willow','star','ball','ring','double','willow','heart','ball'];
+  const when=[1.3,1.9,2.4,2.9,3.4,4.0,4.4,4.8,5.6,5.7,5.8,5.9];
+  kinds.forEach((k,i)=>{
+    const z=-4.2-R()*1.6, half=(D-z)/F*asp, top=look+(D-z)/F+z*PITCH, s=Math.min(1.75,half*.62)*(.85+.3*R());
+    // 左右交替，避开正中的树
+    const x=(i%2?1:-1)*half*(.30+.42*R()), y=top-s*.85-R()*1.3, c=Math.floor(R()*7), wil=k==='willow';
+    S.fw.push({t:S.t+when[i],o:[x,y,z],s,k:wil?'ball':k,a:wil?FC[1]:k==='heart'?FC[i>5?5:0]:FC[c],b:wil?[1,.5,.15]:k==='heart'?FC[5]:FC[(c+1+Math.floor(R()*5))%7],w:wil?1:0});
+  });
+};
+const flash=(Y,asp)=>{                             // 正在绽放的烟花合成一团天光
+  const c=[0,0,0]; let X=0,T=0,m=0;
+  for(const f of S.fw){ const a=S.t-f.t; if(f.near||a<0||a>2) continue; const v=Math.exp(-a*2.4); m+=v;
+    f.a.forEach((q,i)=>c[i]+=q*v); X+=v*f.o[0]*F/(D-f.o[2]); T+=v*((f.o[1]-look)*F/(D-f.o[2])); }
+  const n=m>1.4?1.4/m:1; return {c:c.map(v=>v*n),p:m?[X/m,T/m]:[0,0]};
+};
+const drawFw=asp=>{
+  if(!S.fw.length) return;
+  gl.useProgram(WP); gl.bindBuffer(gl.ARRAY_BUFFER,wbuf);
+  let o=0; for(const [n,c] of [['aD',4],['aL',2]]){ const l=gl.getAttribLocation(WP,n); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l,c,gl.FLOAT,false,24,o); o+=c*4; }
+  gl.uniform3f(wu.uCam,D,look,PITCH); gl.uniform2f(wu.uP,F/asp,F); gl.uniform1f(wu.uPx,cv.height*F/2);
+  for(const f of S.fw){
+    const a=S.t-f.t; if(a<(f.near?0:-1)||a>3.2) continue;
+    gl.uniform4f(wu.uO,...f.o,f.s); gl.uniform3f(wu.uB0,f.o[0]*.86,.3,f.o[2]); gl.uniform1f(wu.uA,a); gl.uniform1f(wu.uWil,f.w);
+    gl.uniform3f(wu.uC1,...f.a); gl.uniform3f(wu.uC2,...f.b);
+    gl.drawArrays(gl.POINTS,...fwPart[a<0?'rocket':f.k]);
+  }
+};
 let trail=null; const upTrail=()=>{ gl.bindBuffer(gl.ARRAY_BUFFER,tbuf); gl.bufferData(gl.ARRAY_BUFFER,trail,gl.STATIC_DRAW); };
 const setup=()=>{
   P=prog('vs','fs'); BP=prog('bv','bf'); MP=prog('mv','mf');
   mu=locs(MP,['uAt','uTurn','uTm','uTilt','uPiv','uSq','uCam','uP','uGlow','uLan','uBr','uLb']);
   mbuf=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,mbuf); gl.bufferData(gl.ARRAY_BUFFER,mArr,gl.STATIC_DRAW);
+  WP=prog('wv','wf'); wu=locs(WP,['uO','uB0','uC1','uC2','uCam','uP','uA','uPx','uWil']);
+  wbuf=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,wbuf); gl.bufferData(gl.ARRAY_BUFFER,fwArr,gl.STATIC_DRAW);
   tbuf=gl.createBuffer(); if(trail) upTrail();
   msaa=gl.getParameter(gl.SAMPLES)>1;
-  u=locs(P,W); bu=locs(BP,['uR','uLit','uBr','uHz','uGlow','uMid']);
+  u=locs(P,W); bu=locs(BP,['uR','uLit','uBr','uHz','uGlow','uMid','uFw','uFp']);
   buf=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,buf); gl.bufferData(gl.ARRAY_BUFFER,arr,gl.STATIC_DRAW);
   quad=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,quad);
   gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
@@ -639,6 +716,7 @@ function draw(){
   gl.uniform2f(bu.uR,cv.width,cv.height); gl.uniform1f(bu.uLit,lit); gl.uniform1f(bu.uBr,breath(S.b-.9));
   gl.uniform1f(bu.uHz,Y(0)+.26); gl.uniform2f(bu.uMid,0,Y(1.5));
   gl.uniform3f(bu.uGlow,...[0,1,2].map(i=>pal[i]*.6+pal[i+3]*.4));
+  const fl=flash(Y,asp); gl.uniform3f(bu.uFw,...fl.c); gl.uniform2f(bu.uFp,...fl.p);
   gl.drawArrays(gl.TRIANGLES,0,3);
   gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT);
 
@@ -658,7 +736,11 @@ function draw(){
     put('santa','props',me);
     const ground=clamp((S.t-TJ)/(TL-TJ)), g=clamp((S.t-TL-.2)/.55), pop=1+2.7*(g-1)**3+1.7*(g-1)**2;   // 礼物弹出
     if(ground>0) put('shadow','sleigh',{x:sx,y:0,z:sz,yaw:S.turn-.12,sc:SC*ground*ground});
-    if(g>0) put('props','shadow',{...me,sq:1,sc:SC*pop});
+    if(g>0) {
+      put('props','gifts',{...me,sq:1,sc:SC*pop});
+      const a=S.t-S.egg, hop=a>=0&&a<1.2;          // 被点到的礼盒蹦一下
+      put('gifts','shadow',{...me,y:me.y+(hop?.26*Math.abs(Math.sin(a*7.5))*Math.exp(-a*3):0),sq:hop?1-.32*Math.exp(-a*4)*Math.cos(a*15):1,sc:SC*pop});
+    }
     const s0=dist(S.t);
     if(s0<len-.1){
       const sl=at(s0); put('sleigh','deer',{...sl,sc:FLY});
@@ -684,6 +766,7 @@ function draw(){
   gl.enable(gl.BLEND); gl.blendFunc(gl.ONE,gl.ONE); gl.depthMask(false);
   gl.uniform1f(u.uSolid,0); gl.drawArrays(gl.POINTS,N1,N-N1);
   if(S.t>T0){ gl.bindBuffer(gl.ARRAY_BUFFER,tbuf); bind(); gl.drawArrays(gl.POINTS,0,trail.length/14); }
+  drawFw(asp);
   gl.depthMask(true);
 }
 S.draw=draw;
@@ -706,13 +789,19 @@ const start=()=>{ if(!S.run){S.run=true; last=performance.now(); requestAnimatio
 
 // ---------- 交互 ----------
 let drag=null;
+const onGift=e=>{                                // 点到脚边的礼盒了吗（隐藏彩蛋）
+  if(S.t<TL+.8) return false;
+  const [x,y,z]=place(santaAt(S.t),[.55,.13,.13]), k=h*F/2/(D-z), cy=h/2-(y-look-z*Math.sin(PITCH))*k, q=Math.max(.27*k,26);
+  return Math.hypot(e.clientX-w/2-x*k,e.clientY-cy)<q;
+};
 const onSanta=e=>{                               // 点到圣诞老人了吗
   if(!S.santa||S.t<TL+.5) return false;
   const [x,z]=S.santa, k=h*F/2/(D-z), cx=w/2+x*k, foot=h/2+(look+z*Math.sin(PITCH))*k;
   return Math.abs(e.clientX-cx)<.55*k&&e.clientY<foot+.1*k&&e.clientY>foot-1.5*k;
 };
-cv.addEventListener('pointerdown',e=>{ if(drag) return; drag={id:e.pointerId,x:e.clientX,m:0,t:e.timeStamp,on:onSanta(e)}; S.vy=0; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener('pointerdown',e=>{ if(drag) return; drag={id:e.pointerId,x:e.clientX,m:0,t:e.timeStamp,on:onSanta(e),gift:onGift(e)}; S.vy=0; cv.setPointerCapture(e.pointerId); });
 cv.addEventListener('pointermove',e=>{
+  if(!drag&&e.pointerType==='mouse') cv.style.cursor=onGift(e)?'pointer':'';
   if(!drag||e.pointerId!==drag.id) return;
   const dx=e.clientX-drag.x, dt=Math.max((e.timeStamp-drag.t)/1000,.004);
   drag.x=e.clientX; drag.t=e.timeStamp; drag.m+=Math.abs(dx);
@@ -721,13 +810,13 @@ cv.addEventListener('pointermove',e=>{
 });
 const up=e=>{
   if(!drag||e.pointerId!==drag.id) return;
-  if(e.type==='pointerup'&&drag.m<6&&S.run){ if(drag.on){ if(!S.jump) S.jv=2.3; } else S.pv+=5; }
+  if(e.type==='pointerup'&&drag.m<6&&S.run){ if(drag.gift) celebrate(); else if(drag.on){ if(!S.jump) S.jv=2.3; } else S.pv+=5; }
   if(e.timeStamp-drag.t>90) S.vy=0;
   drag=null;
 };
 cv.addEventListener('pointerup',up); cv.addEventListener('pointercancel',up);
 $('pal').addEventListener('change',e=>{ goal=PAL[e.target.value].flat(); if(!S.run){pal.set(goal);draw();} });
-$('replay').addEventListener('click',()=>{ S.t=0; S.puff=S.pv=S.vy=0; $('replay').textContent='重播开场'; start(); });
+$('replay').addEventListener('click',()=>{ S.t=0; S.fw=[]; S.egg=-9; S.puff=S.pv=S.vy=0; $('replay').textContent='重播开场'; start(); });
 
 addEventListener('resize',size); size();
 if(still){ $('words').classList.remove('wait'); $('replay').textContent='播放动画'; draw(); }

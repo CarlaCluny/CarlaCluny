@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Carla Cluny</title>
+<meta name="claude:search" content="Carla Cluny 的个人介绍页，中文单页网站。包含关于我、擅长、作品、经历和联系方式。天蓝与奶白配色，黑金装饰边框，首屏是云海上的热气球插画。也可称作个人主页、作品集、自我介绍。">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Marcellus&family=Noto+Sans+SC:wght@400;500;700&family=Noto+Serif+SC:wght@700&display=swap" rel="stylesheet">
+<style>
+/* 改配色只需要改这里 */
+:root{color-scheme:light;--sky:#9fd8f5;--sky2:#c9eafa;--blue:#3f9ed3;--milk:#fff9ea;--ink:#17130d;--gold:#d9ae52;--gold2:#f5dd9b;
+--serif:Marcellus,"Noto Serif SC","Songti SC",serif;
+--frame:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cpath fill-rule='evenodd' fill='%2317130d' stroke='%23d9ae52' stroke-width='2' d='M1 1H119V119H1ZM32 14H88V23H97V32H106V88H97V97H88V106H32V97H23V88H14V32H23V23H32Z'/%3E%3Cpath fill='none' stroke='%23f5dd9b' d='M6.500 6.500H113.500V113.500H6.500Z'/%3E%3Cpath fill='%23d9ae52' d='M15 9l6 6-6 6-6-6ZM105 9l6 6-6 6-6-6ZM15 99l6 6-6 6-6-6ZM105 99l6 6-6 6-6-6Z'/%3E%3C/svg%3E")}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth;scroll-padding-top:64px}
+body{margin:0;background:var(--milk);color:var(--ink);font:16px/1.75 "Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;overflow-x:clip}
+h1,h2,h3,p,ul,ol,dl,dd,figure{margin:0;padding:0}ul,ol{list-style:none}
+h1,h2,h3{font-family:var(--serif);font-weight:700;line-height:1.2}
+h2{font-size:clamp(30px,4vw,42px);margin-bottom:clamp(24px,3vw,40px)}
+h3{font-size:22px}
+a{color:inherit}a:focus-visible{outline:3px solid var(--blue);outline-offset:3px}
+svg{display:block;width:100%}
+.band{padding:clamp(56px,7vw,96px) max(5vw,16px)}.band>*{max-width:1180px;margin-inline:auto}
+.sky{background:var(--sky)}
+.frame{border:30px solid var(--ink);border-image:var(--frame) 40 / 30px}
+
+nav{position:sticky;top:0;z-index:5;background:var(--ink);color:var(--gold2);border-bottom:2px solid var(--gold);display:flex;align-items:center;justify-content:space-between;padding:0 max(5vw,16px)}
+nav a{text-decoration:none;display:inline-flex;align-items:center;min-height:52px;padding:0 10px}
+nav a:hover{color:#fff}nav>a{font:22px var(--serif);padding-left:0;white-space:nowrap}
+
+.hero{position:relative;overflow:hidden;background:linear-gradient(#7cc6ee,#d6f0fb 78%);min-height:min(760px,calc(100vh - 54px));display:grid;grid-template-columns:1.1fr 1fr;align-items:center;gap:16px;padding:56px clamp(48px,7vw,104px) 130px}
+.hero::after{content:"";position:absolute!important;inset:0;pointer-events:none;border:40px solid transparent;border-image:var(--frame) 40 / 40px}
+.hero>*{position:relative}.hero .clouds{position:absolute;inset:auto 0 0;height:46%}
+.hero .far{height:62%}
+.hero h1{font-size:clamp(42px,6.4vw,84px);font-weight:400;line-height:1.05}
+.hero p{font-size:clamp(17px,1.7vw,20px);max-width:24em;margin:20px 0 28px}
+.balloon{max-width:400px;margin:auto;animation:f 7s ease-in-out infinite alternate}
+@keyframes f{to{transform:translateY(-14px)}}
+.btn{display:inline-flex;align-items:center;min-height:48px;padding:0 24px;margin:0 10px 10px 0;text-decoration:none;font-weight:500;background:var(--ink);color:var(--gold2);border:2px solid var(--gold);box-shadow:0 0 0 3px var(--ink)}
+.btn.b{background:var(--milk);color:var(--ink)}.btn:hover{background:var(--gold);color:var(--ink)}
+
+.about{display:grid;grid-template-columns:minmax(0,340px) 1fr;gap:clamp(28px,5vw,72px);align-items:center}
+.about h2{margin-bottom:20px}.about p{max-width:36em;margin-bottom:14px;font-size:17px}
+dl{display:grid;grid-template-columns:repeat(3,1fr);margin-top:26px;border-top:2px solid var(--ink)}
+dt{font-size:14px;padding-top:12px}dd{font:700 19px/1.4 var(--serif)}
+.skills{display:grid;grid-template-columns:repeat(3,1fr);background:var(--milk)}
+.skills li{padding:24px clamp(14px,2.4vw,32px)}.skills li+li{border-left:1px solid var(--gold)}
+.skills svg{width:56px;margin-bottom:16px}.skills h3{margin-bottom:8px}
+.works{display:grid;grid-template-columns:repeat(3,1fr);gap:28px}
+.works h3{margin:16px 0 4px}
+.time li{display:grid;grid-template-columns:170px 230px 1fr;gap:8px 28px;align-items:baseline;padding:22px 0;border-top:2px solid var(--ink)}
+.time li:last-child{border-bottom:2px solid var(--ink)}.time b{font:26px/1.2 var(--serif)}
+.contact{background:var(--milk);text-align:center;padding:clamp(20px,4vw,52px) 8px}
+.contact h2{margin-bottom:12px}.contact p{margin-bottom:26px}
+.contact .btn{margin:8px;overflow-wrap:anywhere}
+footer{background:var(--ink);color:var(--gold2);padding:22px max(5vw,16px);font-size:14px;text-align:center;border-top:2px solid var(--gold)}
+@media(max-width:820px){.works{gap:14px}.works .frame{border-width:20px;border-image-width:20px}.about{grid-template-columns:240px 1fr}dd{font-size:16px}.time li{grid-template-columns:150px 1fr}.time p{grid-column:2}}
+@media(max-width:620px){
+nav a{padding:0 7px;font-size:15px}nav>a{font-size:18px}nav .x{display:none}
+.hero{grid-template-columns:1fr;padding:46px 30px 86px;min-height:0}.hero::after{border-width:26px;border-image-width:26px}.balloon{max-width:230px}
+.about,.skills,.works{grid-template-columns:1fr}.works{gap:28px}.about figure{max-width:260px}
+.skills li+li{border-left:0;border-top:1px solid var(--gold)}
+.time li{grid-template-columns:1fr}.time p{grid-column:1}}
+@media(prefers-reduced-motion:reduce){.balloon{animation:none}html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<nav aria-label="主导航"><a href="#top">Carla Cluny</a><div><a href="#about">关于</a><a class="x" href="#skills">擅长</a><a href="#works">作品</a><a class="x" href="#time">经历</a><a href="#contact">联系</a></div></nav>
+
+<main id="top">
+<header class="hero">
+  <svg class="clouds far" viewBox="0 0 1200 400" preserveAspectRatio="xMidYMax slice" aria-hidden="true"><path fill="#e8f6fc" d="M0 400V190C60 130 150 140 180 190C220 90 360 90 400 180C450 140 520 150 545 205C600 160 690 160 720 215C770 110 920 100 965 190C1030 130 1140 140 1200 200V400Z"/></svg>
+  <div>
+    <h1>Carla Cluny</h1>
+    <p>你好，我是 Carla。做设计，也写一点代码，喜欢把复杂的事情变得轻盈。</p>
+    <a class="btn" href="#works">看看作品</a><a class="btn b" href="#contact">联系我</a>
+  </div>
+  <svg class="balloon" viewBox="0 0 400 560" role="img" aria-label="天蓝与奶白相间、带黑金腰带的热气球">
+    <defs><clipPath id="e"><path id="p" d="M200 20C310 20 370 100 370 190C370 290 270 350 236 410H164C130 350 30 290 30 190C30 100 90 20 200 20Z"/></clipPath>
+    <linearGradient id="g"><stop stop-color="#f5dd9b"/><stop offset="1" stop-color="#b98a30"/></linearGradient></defs>
+    <g clip-path="url(#e)">
+      <path fill="#3f9ed3" d="M0 0H400V420H0Z"/>
+      <path fill="#fff9ea" d="M200 20C281 20 326 100 326 190C326 290 252 350 227 410H173C148 350 74 290 74 190C74 100 119 20 200 20Z"/>
+      <path fill="#3f9ed3" d="M200 20C248 20 275 100 275 190C275 290 231 350 216 410H184C169 350 125 290 125 190C125 100 152 20 200 20Z"/>
+      <path fill="#fff9ea" d="M200 20C217 20 226 100 226 190C226 290 211 350 205 410H195C189 350 174 290 174 190C174 100 183 20 200 20Z"/>
+      <path fill="#17130d" stroke="url(#g)" stroke-width="5" d="M10 170Q200 222 390 170V218Q200 270 10 218Z"/>
+      <path fill="url(#g)" d="M200 206l12 15-12 15-12-15ZM136 203l10 14-10 14-10-14ZM264 203l10 14-10 14-10-14ZM84 194l7 13-7 13-7-13ZM316 194l7 13-7 13-7-13Z"/>
+      <path fill="#0d4668" opacity=".2" d="M250 0C340 120 320 290 215 420H400V0Z"/>
+      <path fill="#fff" opacity=".35" d="M112 62C62 98 48 140 50 168C66 122 86 92 128 62Z"/>
+    </g>
+    <path fill="#17130d" stroke="url(#g)" stroke-width="3" d="M160 402H240L234 420H166Z"/>
+    <path fill="none" stroke="#17130d" stroke-width="2.500" d="M168 420L174 482M232 420L226 482M190 420L191 482M210 420L209 482"/>
+    <path fill="#17130d" d="M166 482H234L227 532Q226 538 220 538H180Q174 538 173 532Z"/>
+    <path fill="none" stroke="#b98a30" stroke-width="2" d="M170 500H231M172 516H229M187 486L190 536M213 486L210 536"/>
+    <rect x="161" y="476" width="78" height="10" rx="5" fill="url(#g)"/>
+  </svg>
+  <svg class="clouds" viewBox="0 0 1200 300" preserveAspectRatio="xMidYMax slice" aria-hidden="true"><path fill="#fff9ea" d="M0 300V190C50 150 120 160 145 205C190 140 300 145 330 220C380 190 450 200 480 240C560 205 640 215 680 245C730 180 830 180 865 230C910 130 1060 120 1100 190C1140 165 1180 170 1200 185V300Z"/><path fill="#d3ecf7" d="M865 230C910 130 1060 120 1100 190C1050 158 950 170 925 236C905 222 885 222 865 230ZM145 205C190 140 300 145 330 220C290 178 225 180 200 222C180 206 162 202 145 205Z"/></svg>
+</header>
+
+<section class="band" id="about"><div class="about">
+  <!-- 换成照片：把下面的 svg 换成 <img src="photo.jpg" alt="Carla Cluny" style="display:block;width:100%"> -->
+  <figure class="frame"><svg viewBox="0 0 300 340" role="img" aria-label="姓名字母 CC"><path fill="#9fd8f5" d="M0 0H300V340H0Z"/><circle cx="150" cy="158" r="112" fill="#fff9ea" stroke="#d9ae52" stroke-width="4"/><circle cx="150" cy="158" r="102" fill="none" stroke="#17130d" stroke-width="1.500"/><text x="150" y="192" text-anchor="middle" font-family="Marcellus,serif" font-size="98" fill="#17130d">CC</text><path fill="#fff9ea" d="M0 340V292C30 268 66 272 80 296C104 258 160 262 174 300C200 278 226 282 238 304C256 284 284 284 300 294V340Z"/></svg></figure>
+  <div><h2>关于我</h2>
+    <p>我关注产品从想法到上线的整个过程：先弄清楚人们真正需要什么，再用清楚的界面和扎实的细节把它做出来。</p>
+    <p>工作之外，我喜欢散步、拍云，也喜欢收集老海报上的字体。</p>
+    <dl><div><dt>身份</dt><dd>独立设计师</dd></div><div><dt>方向</dt><dd>界面与品牌</dd></div><div><dt>合作</dt><dd>远程优先</dd></div></dl>
+  </div>
+</div></section>
+
+<section class="band sky" id="skills"><h2>我擅长的事</h2>
+<ul class="skills frame">
+  <li><svg viewBox="0 0 56 56" aria-hidden="true"><path fill="#9fd8f5" stroke="#17130d" stroke-width="2.500" d="M4 9H52V47H4Z"/><path fill="#17130d" d="M4 9H52V18H4Z"/><path fill="#d9ae52" d="M11 25H27V40H11Z"/><path stroke="#17130d" stroke-width="2.500" d="M33 27H46M33 33H46M33 39H41"/></svg><h3>界面设计</h3><p>梳理信息与流程，设计好看也好用的网页和应用。</p></li>
+  <li><svg viewBox="0 0 56 56" aria-hidden="true"><path fill="#9fd8f5" stroke="#17130d" stroke-width="2.500" d="M28 4L52 28L28 52L4 28Z"/><path fill="#17130d" d="M28 14L42 28L28 42L14 28Z"/><path fill="#d9ae52" d="M28 21L35 28L28 35L21 28Z"/></svg><h3>品牌视觉</h3><p>从标志、配色到字体，让一个名字有自己的样子。</p></li>
+  <li><svg viewBox="0 0 56 56" aria-hidden="true"><path fill="#17130d" d="M4 8H52V48H4Z"/><path fill="none" stroke="#d9ae52" stroke-width="3" d="M20 19L11 28L20 37M36 19L45 28L36 37"/><path stroke="#9fd8f5" stroke-width="3" d="M31 16L25 40"/></svg><h3>前端实现</h3><p>用 HTML、CSS 和 JavaScript 把设计稿变成真正的页面。</p></li>
+</ul></section>
+
+<section class="band" id="works"><h2>作品</h2>
+<ul class="works">
+  <li><div class="frame"><svg viewBox="0 0 300 220" role="img" aria-label="天气日历界面"><path fill="#9fd8f5" d="M0 0H300V220H0Z"/><rect x="95" y="22" width="110" height="220" rx="16" fill="#17130d"/><rect x="101" y="28" width="98" height="210" rx="11" fill="#fff9ea"/><circle cx="150" cy="78" r="26" fill="#d9ae52"/><path fill="#c9eafa" d="M112 104C112 88 134 84 140 96C148 82 174 84 176 98C190 98 190 112 180 112H120C114 112 112 108 112 104Z"/><path stroke="#3f9ed3" stroke-width="10" stroke-dasharray="10 6.500" d="M112 138H190M112 156H190M112 174H190M112 192H190"/></svg></div><h3>云上日历</h3><p>把天气和日程放在一起的手机应用。</p></li>
+  <li><div class="frame"><svg viewBox="0 0 300 220" role="img" aria-label="咖啡馆杯子与招牌"><path fill="#fff9ea" d="M0 0H300V220H0Z"/><path fill="#3f9ed3" d="M0 160H300V220H0Z"/><ellipse cx="146" cy="180" rx="88" ry="11" fill="#17130d"/><path fill="none" stroke="#17130d" stroke-width="11" d="M196 98C240 92 238 146 190 142"/><path fill="#9fd8f5" d="M88 80H204C204 140 186 176 146 176S88 140 88 80Z"/><path fill="#3f9ed3" opacity=".45" d="M172 80H204C204 140 186 176 146 176C168 160 174 120 172 80Z"/><path fill="#17130d" d="M88 80H204V92H89Z"/><path fill="#d9ae52" d="M146 108l15 18-15 18-15-18Z"/><path fill="none" stroke="#d9ae52" stroke-width="4" stroke-linecap="round" d="M126 64C116 50 136 42 126 26M162 64C152 50 172 42 162 26"/></svg></div><h3>海风咖啡馆</h3><p>一家海边小店的标志、菜单和杯子。</p></li>
+  <li><div class="frame"><svg viewBox="0 0 300 220" role="img" aria-label="夜空下打开的书"><path fill="#3f9ed3" d="M0 0H300V220H0Z"/><circle cx="150" cy="82" r="48" fill="#f5dd9b"/><path fill="#9fd8f5" d="M0 220V150C50 120 90 130 120 156C170 116 240 120 300 152V220Z"/><path fill="#17130d" d="M50 112H250V196H50Z"/><path fill="#fff9ea" d="M150 116C126 98 88 98 58 106V186C88 178 126 180 150 194Z"/><path fill="#e9dfc4" d="M150 116C174 98 212 98 242 106V186C212 178 174 180 150 194Z"/><path fill="none" stroke="#17130d" stroke-width="2.500" d="M74 124C96 119 118 121 136 130M74 142C96 137 118 139 136 148M74 160C96 155 118 157 136 166M226 124C204 119 182 121 164 130M226 142C204 137 182 139 164 148"/><path fill="#d9ae52" d="M206 102H220V166L213 158L206 166Z"/></svg></div><h3>慢读</h3><p>没有推送、没有排行的安静阅读网站。</p></li>
+</ul></section>
+
+<section class="band sky" id="time"><h2>经历</h2>
+<ol class="time">
+  <li><b>2023 至今</b><h3>独立设计师</h3><p>为小团队做产品界面、品牌视觉和网站。</p></li>
+  <li><b>2020–2023</b><h3>产品设计师</h3><p>负责移动端体验，搭建并维护团队的设计规范。</p></li>
+  <li><b>2016–2020</b><h3>视觉传达专业</h3><p>本科学习，开始自学前端。</p></li>
+</ol></section>
+
+<section class="band" id="contact"><div class="contact frame"><h2>一起做点什么吧</h2><p>有项目、想法，或者只是想打个招呼，都欢迎。</p>
+<a class="btn" href="mailto:hello@example.com">hello@example.com</a><a class="btn b" href="https://github.com/CarlaCluny">GitHub：CarlaCluny</a></div></section>
+</main>
+<footer>页面中的简介、作品、经历和邮箱为示例内容，待替换</footer>
+</body>
+</html>

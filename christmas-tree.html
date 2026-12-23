@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>雪落成树</title>
-<meta name="claude:search" content="全屏动态圣诞树：开场时漫天雪粒子盘旋飞舞，自下而上聚成一棵会呼吸发光的圣诞树。一位 3D 圣诞老人提着灯笼在树旁挥手。可拖动旋转、轻点吹散雪花、切换灯光配色、调节呼吸节奏并重播开场。An animated WebGL particle Christmas tree with breathing lights and a waving 3D Santa on a dark snowy forest night.">
+<meta name="claude:search" content="全屏动态圣诞树：开场时漫天雪粒子盘旋飞舞，自下而上聚成一棵会呼吸发光的圣诞树。随后驯鹿雪橇绕树飞过，3D 圣诞老人翻身跳下，提着灯笼在树旁挥手。可拖动旋转、轻点吹散雪花、切换灯光配色、调节呼吸节奏并重播开场。An animated WebGL particle Christmas tree with breathing lights and a 3D Santa who arrives by reindeer sleigh on a dark snowy forest night.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Ma+Shan+Zheng&display=swap">
 <style>
 :root{color-scheme:dark}
@@ -98,6 +98,13 @@ void main(){
   if(k>3.5&&k<5.5&&e>0.) p=mix(p,aT+vec3(0.,0.,gust),smoothstep(.6,1.,e));
 
   if(k>8.5) p=uLan;
+  float age=uT-d;
+  if(k>9.5&&k<10.5)      // 雪橇洒下的金粉
+    p=aT+vec3(sin(aR.w),0.,cos(aR.w))*.16*age+vec3(0.,-.10*age-.12*age*age,0.);
+  else if(k>10.5){       // 落地溅起的雪
+    float o=(.35+seed*1.1)*(1.-exp(-2.6*max(age,0.)));
+    p=aT+vec3(cos(aR.w)*o,max((1.+1.7*aC.x)*age-2.9*age*age,.01),sin(aR.w)*o*.8);
+  }
 
   float h=clamp(aT.y/3.1,0.,1.);
   float B=breath(uB-h*1.6);
@@ -132,8 +139,12 @@ void main(){
     al=smoothstep(4.6,2.4,rr);
   }else if(k<7.5){
     al=smoothstep(-.4,.2,y)*smoothstep(6.,5.2,y);
+  }else if(k>9.5){
+    float life=k<10.5?1.3+1.5*seed:1.+.9*seed;
+    al=step(0.,age)*pow(clamp(1.-age/life,0.,1.),k<10.5?1.4:.8);
+    c=k<10.5?mix(vec3(1.,.66,.24),vec3(1.,.95,.8),seed)*(.55+.75*pow(.5+.5*sin(age*17.+aR.w*5.),2.)):vec3(.82,.92,.95);
   }else if(k>8.5){
-    c=vec3(1.,.62,.24)*(.35+.75*breath(uB-.6)); al=smoothstep(7.,8.,uT);
+    c=vec3(1.,.62,.24)*(.35+.75*breath(uB-.6)); al=smoothstep(7.2,8.,uT);
   }
   // 飞行中是白雪，落定后才显出本色
   if(amb<.5&&k<8.5){
@@ -141,7 +152,7 @@ void main(){
     c=mix(c,vec3(.88,.96,.98)*(.6+.4*seed),w);
     size=mix(size,.013+.02*seed*seed*seed,w);
     vK=w>.5?6.:k;
-  }else vK=k>8.5?2.:7.;
+  }else vK=k>9.5?1.:k>8.5?2.:7.;
   vA=al*smoothstep(0.,1.4,uT+seed*.6);
   // 松针在屏幕上的朝向：向外、略下垂
   vD=vK<.5?vec2(cos(a+yaw)*.95+(seed-.5)*.9,-.3+.75*sin(aR.w)):vec2(cos(aR.w+uT*.3),sin(aR.w+uT*.3));
@@ -208,7 +219,7 @@ void main(){
 <script id="mv" type="x-shader/x-vertex">
 precision highp float;
 attribute vec3 aP,aN,aC; attribute vec2 aM;   // 位置, 法线, 颜色, (材质, 部件)
-uniform vec4 uAt; uniform float uTurn,uTm;     // 世界位置+缩放, 朝向, 动作时间
+uniform vec4 uAt; uniform float uTurn,uTm,uTilt,uPiv,uSq; // 位置+缩放, 朝向, 动作时间, 俯仰, 俯仰轴高度, 压扁
 uniform vec3 uCam; uniform vec2 uP;
 varying vec3 vN,vW,vC,vL; varying float vM;
 void rot(inout vec3 p,inout vec3 n,vec3 o,float a){
@@ -217,11 +228,17 @@ void rot(inout vec3 p,inout vec3 n,vec3 o,float a){
 }
 void main(){
   vec3 p=aP,n=aN; float k=aM.y; vL=aP;
-  if(k>4.5) p.y=.945+(p.y-.945)*mix(1.,.08,smoothstep(.985,.995,sin(uTm*1.7)));   // 眨眼
+  if(k>5.5){                                     // 驯鹿奔跑的腿
+    float a=.62*sin(uTm*11.+(k-6.)*3.1416+step(0.,p.z)*1.2), c=cos(a),s=sin(a), hz=p.z>0.?.19:-.19;
+    vec2 q=vec2(p.y-.56,p.z-hz); p.yz=vec2(q.x*c+q.y*s+.56,q.y*c-q.x*s+hz); n.yz=vec2(n.y*c+n.z*s,n.z*c-n.y*s);
+  }
+  if(k>4.5&&k<5.5) p.y=.945+(p.y-.945)*mix(1.,.08,smoothstep(.985,.995,sin(uTm*1.7)));   // 眨眼
   if(k>1.5&&k<2.5) rot(p,n,vec3(.21,.69,0.),.16*sin(uTm*5.)*smoothstep(-.2,.5,sin(uTm*.8))-.04);  // 挥手
   if(k>3.5&&k<4.5) rot(p,n,vec3(-.47,.50,.16),.10*sin(uTm*1.9));                   // 灯笼轻摆
-  if((k>2.5&&k<3.5)||k>4.5) rot(p,n,vec3(0.,.80,0.),.05*sin(uTm*1.3));             // 歪头
-  if(k>.5){ p.y+=.008*sin(uTm*2.)*smoothstep(.2,.8,p.y); rot(p,n,vec3(0.),.014*sin(uTm*1.3)); }
+  if((k>2.5&&k<3.5)||(k>4.5&&k<5.5)) rot(p,n,vec3(0.,.80,0.),.05*sin(uTm*1.3));             // 歪头
+  if(k>.5&&k<5.5){ p.y+=.008*sin(uTm*2.)*smoothstep(.2,.8,p.y); rot(p,n,vec3(0.),.014*sin(uTm*1.3)); }
+  p.y*=uSq; p.xz/=sqrt(uSq);
+  { float c=cos(uTilt),s=sin(uTilt),y=p.y-uPiv; p.yz=vec2(y*c+p.z*s+uPiv,p.z*c-y*s); n.yz=vec2(n.y*c+n.z*s,n.z*c-n.y*s); }
   float c=cos(uTurn),s=sin(uTurn); mat2 m=mat2(c,s,-s,c);
   p.xz=m*p.xz; n.xz=m*n.xz;
   vec3 w=p*uAt.w+uAt.xyz; vW=w; vN=n; vC=aC; vM=aM.x;
@@ -304,7 +321,7 @@ void main(){
 const $=i=>document.getElementById(i), cv=$('c'), R=Math.random, TAU=Math.PI*2;
 const gl=cv.getContext('webgl',{alpha:false,antialias:true,powerPreference:'high-performance'});
 const still=matchMedia('(prefers-reduced-motion:reduce)').matches;
-const DONE=13;                                  // 开场完全结束的时刻
+const DONE=17;                                  // 开场完全结束的时刻
 const S=window.tree={t:still?DONE:0,b:1.6,yaw:0,vy:0,puff:0,pv:0,run:!still,turn:0,jump:0,jv:0,q:1};
 
 const PAL={
@@ -382,7 +399,7 @@ add(0,0,0,[1,.6,.2],.95,9,0);                   // 灯笼光晕
 
 
 // ---------- 圣诞老人（3D 网格，面向 +z，身高约 1.3） ----------
-const mesh=[], sub=(a,b)=>a.map((v,i)=>v-b[i]);
+const mesh=[], part_={}, sub=(a,b)=>a.map((v,i)=>v-b[i]);
 const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
 const unit=a=>{const l=Math.hypot(...a)||1;return a.map(v=>v/l);};
 // 任意参数曲面 f(u,v)，u 绕圈、v 纵向；法线用差分求
@@ -426,8 +443,9 @@ const box=(o,q,c,mat,part,yaw=0)=>{
   }
 };
 {
+const mark=k=>part_[k]=mesh.length/11;
 const RED=[.80,.055,.06],WH=[.93,.95,.95],SK=[.96,.68,.54],BK=[.045,.045,.055],GO=[.98,.68,.20],GR=[.05,.36,.20];
-ell([.12,-.012,.02],[.56,.016,.30],[.07,.13,.14],CLOTH,0,0,40);              // 脚下的影子
+mark('santa');
 for(const x of [-.135,.135]){
   ell([x,.075,.06],[.10,.08,.165],BK,GLOSS,0); tube([[x,.06,0,.085],[x,.15,0,.088],[x,.23,0,.09]],BK,GLOSS,0);
   ring([x,.215,0],.078,1,.03,WH,FUR,0,.1); ell([x,.28,0],[.12,.12,.12],RED);
@@ -471,6 +489,7 @@ ell([0,.905,.200],[.034,.031,.032],[.98,.50,.40],GLOSS,3,0,20);
 tube([[0,1.02,.01,.178],[0,1.11,0,.158],[-.02,1.21,-.01,.112],[-.085,1.285,-.01,.070],[-.165,1.27,0,.045],[-.215,1.19,.01,.024]],RED,CLOTH,3,32,36);
 ring([0,1.045,.012],.160,.96,.048,WH,FUR,3,.12);
 ell([-.225,1.155,.012],[.056,.056,.056],WH,FUR,3,0,26,.07);
+mark('props');
 // 礼物袋与礼盒
 lathe([[.02,0],[.19,.015],[.245,.14],[.225,.29],[.14,.41],[.058,.465],[.09,.52],[.11,.545],[.02,.53]],[.50,0,-.16],.9,[.46,.29,.15],CLOTH,0,.035);
 ring([.50,.465,-.16],.062,.9,.016,GO,GLOSS,0);
@@ -478,8 +497,44 @@ const gift=(x,z,q,h,c,k,yw)=>{ box([x,h,z],[q,h,q],c,CLOTH,0,yw); box([x,h,z],[q
   for(const t of [-1,1]) ell([x+t*q*.36,h*2+q*.17,z],[q*.38,q*.17,q*.2],k,GLOSS,0,t*.4,16); };
 gift(.46,.20,.105,.085,[.06,.42,.24],GO,.35);
 gift(.66,.06,.085,.12,RED,WH,-.3);
+mark('shadow');
+ell([.12,-.012,.02],[.56,.016,.30],[.07,.13,.14],CLOTH,0,0,40);              // 脚下的影子
+mark('sleigh');
+// 雪橇：v 沿车身从后到前，剖面是 U 形
+const prof=v=>mixp([[.34,.86,.20,-.78],[.40,.70,.13,-.45],[.42,.50,.12,-.05],[.38,.50,.15,.32],[.25,.74,.32,.62]],v); // 半宽, 顶, 底, z
+const pw=(t,e)=>Math.sign(t)*Math.abs(t)**e;
+const sec=(u,v)=>{const [w,t,b,z]=prof(v),a=Math.min(Math.max(u,0),1)*Math.PI; return [w*pw(Math.cos(a),.6),t-(t-b)*pw(Math.max(Math.sin(a),0),.6),z];};
+surf(sec,40,30,RED,GLOSS,0);
+for(const e of [0,1]) surf((u,v)=>{const q=sec(u,e),m=[0,prof(e)[1],q[2]],k=Math.min(v,1);return q.map((x,i)=>x+(m[i]-x)*k);},32,6,RED,GLOSS,0);
+for(const x of [-1,1]){
+  tube([0,.25,.5,.75,1].map(v=>{const q=prof(v);return [x*q[0],q[1],q[3],.024];}),GO,GLOSS,0,10,30);
+  tube([[x*.31,.02,-.86,.02],[x*.31,-.03,-.4,.022],[x*.31,-.03,.2,.022],[x*.31,.02,.72,.022],[x*.30,.22,.98,.02],[x*.28,.42,.90,.018],[x*.28,.42,.76,.014]],GO,GLOSS,0,10,40);
+  for(const z of [-.5,.3]) tube([[x*.31,-.03,z,.015],[x*.31,.10,z,.015],[x*.30,.22,z,.015]],GO,GLOSS,0,8,6);
 }
-const mArr=new Float32Array(mesh), MN=mesh.length/11;
+for(const e of [0,1]){const q=prof(e); tube([[-q[0],q[1],q[3],.024],[0,q[1]+.03,q[3],.024],[q[0],q[1],q[3],.024]],GO,GLOSS,0,10,12);}
+box([-.15,.82,-.58],[.13,.16,.12],GR,CLOTH,0,.2); box([-.15,.82,-.58],[.024,.165,.124],GO,GLOSS,0,.2);
+box([.16,.78,-.56],[.12,.13,.12],WH,CLOTH,0,-.25); box([.16,.78,-.56],[.022,.135,.124],RED,GLOSS,0,-.25);
+mark('deer');
+const BR=[.50,.29,.15],LB=[.74,.55,.38],AN=[.80,.66,.46];
+ell([0,.63,0],[.145,.155,.31],BR,CLOTH,0); ell([0,.60,.20],[.125,.145,.14],LB,CLOTH,0,0,18);
+tube([[0,.64,.20,.105],[0,.80,.30,.078],[0,.96,.38,.066]],BR,CLOTH,0,16,12);
+ell([0,1.01,.44],[.078,.080,.125],BR,CLOTH,0,0,20); ell([0,.975,.55],[.052,.050,.070],LB,CLOTH,0,0,16);
+ell([0,.72,-.31],[.045,.07,.045],WH,CLOTH,0,0,12);
+for(const x of [-1,1]){
+  ell([x*.062,1.035,.50],[.016,.020,.018],BK,GLOSS,0,0,12); ell([x*.12,1.06,.38],[.062,.026,.022],BR,CLOTH,0,x*.35,12);
+  tube([[x*.04,1.07,.40,.017],[x*.13,1.20,.34,.015],[x*.20,1.34,.36,.012],[x*.17,1.47,.42,.006]],AN,CLOTH,0,8,16);
+  tube([[x*.13,1.20,.34,.012],[x*.13,1.28,.42,.010],[x*.11,1.35,.46,.005]],AN,CLOTH,0,8,8);
+  tube([[x*.19,1.32,.36,.011],[x*.27,1.38,.33,.009],[x*.31,1.46,.33,.005]],AN,CLOTH,0,8,8);
+  for(const z of [-1,1]){ const k=(x*z>0)?6:7, Z=z*.19;
+    tube([[x*.085,.60,Z,.058],[x*.09,.40,Z+.02,.036],[x*.09,.22,Z-.02,.026],[x*.09,.09,Z,.026]],BR,CLOTH,k,10,12); ell([x*.09,.06,Z+.01],[.034,.045,.042],BK,GLOSS,k,0,10); }
+  tube([[x*.15,.66,.10,.008],[x*.17,.62,-.4,.008],[x*.16,.62,-1.05,.008]],[.30,.05,.04],CLOTH,0,6,8);  // 缰绳
+}
+surf((u,v)=>{const a=v*TAU,b=u*TAU,q=.165+.012*Math.cos(b);return [q*Math.cos(a),.63+q*1.03*Math.sin(a),.10+.032*Math.sin(b)];},10,32,RED,CLOTH,0);
+for(const a of [-2.4,-1.57,-.74]) ell([.18*Math.cos(a),.63+.18*Math.sin(a),.12],[.022,.022,.022],GO,GLOSS,0,0,10);
+mark('nose'); ell([0,.995,.615],[.030,.028,.026],[1.3,.10,.08],LAMP,0,0,14);
+mark('end');
+}
+const mArr=new Float32Array(mesh);
 
 // ---------- WebGL ----------
 if(!gl){ $('words').classList.remove('wait'); $('tip').textContent='这个浏览器没有开启 WebGL，无法显示动态圣诞树。'; }
@@ -488,7 +543,7 @@ else{
 const recs=[]; for(let i=0;i<data.length;i+=14) recs.push(data.slice(i,i+14));
 const solid=q=>[0,3,4,8].includes(q[7]), A1=recs.filter(solid), A2=recs.filter(q=>!solid(q));
 const N1=A1.length, N=recs.length, arr=new Float32Array([A1,A2].flat(2)), W=['uSolid','uLan','uT','uB','uYaw','uPuff','uPx','uCap','uCam','uP','uPal'];
-let P,BP,MP,u,bu,mu,buf,mbuf,quad,cap,msaa;
+let P,BP,MP,u,bu,mu,buf,mbuf,tbuf,quad,cap,msaa;
 const prog=(a,b)=>{
   const p=gl.createProgram();
   for(const [id,t] of [[a,gl.VERTEX_SHADER],[b,gl.FRAGMENT_SHADER]]){
@@ -499,10 +554,12 @@ const prog=(a,b)=>{
   gl.linkProgram(p); return p;
 };
 const locs=(p,n)=>Object.fromEntries(n.map(k=>[k,gl.getUniformLocation(p,k)]));
+let trail=null; const upTrail=()=>{ gl.bindBuffer(gl.ARRAY_BUFFER,tbuf); gl.bufferData(gl.ARRAY_BUFFER,trail,gl.STATIC_DRAW); };
 const setup=()=>{
   P=prog('vs','fs'); BP=prog('bv','bf'); MP=prog('mv','mf');
-  mu=locs(MP,['uAt','uTurn','uTm','uCam','uP','uGlow','uLan','uBr','uLb']);
+  mu=locs(MP,['uAt','uTurn','uTm','uTilt','uPiv','uSq','uCam','uP','uGlow','uLan','uBr','uLb']);
   mbuf=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,mbuf); gl.bufferData(gl.ARRAY_BUFFER,mArr,gl.STATIC_DRAW);
+  tbuf=gl.createBuffer(); if(trail) upTrail();
   msaa=gl.getParameter(gl.SAMPLES)>1;
   u=locs(P,W); bu=locs(BP,['uR','uLit','uBr','uHz','uGlow','uMid']);
   buf=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,buf); gl.bufferData(gl.ARRAY_BUFFER,arr,gl.STATIC_DRAW);
@@ -527,7 +584,47 @@ const size=()=>{
   look=Math.max(1.72-span*foot/2, 1.72-span*.25);
   // 圣诞老人站在树的右前方，屏幕越窄越靠近树
   sx=Math.min(Math.max(span*w/h/2*(D-1.6)/D-.80*SC,.56),1.95); sz=1.75-.75*(sx-.56)/1.39;
+  route(span*w/h/2*(D+6)/D+2.5);
   if(!S.run) draw();
+};
+// ---------- 出场：雪橇绕树一圈，圣诞老人中途跳下 ----------
+const T0=7.2, TJ=10.4, TL=11.35, FLY=.74;          // 起飞、起跳、落地时刻；雪橇比例
+const clamp=(x,a=0,b=1)=>Math.min(Math.max(x,a),b), mix=(a,b,k)=>a+(b-a)*k;
+let lut=[], sJ=1, len=1;
+function route(W){
+  const pts=[[-W,2.9,-6],[-W*.55,3.5,-5.4],[-.4,3.9,-4.2],[sx+.7,3.7,-2.8],[sx+1.35,3.0,-.5],[sx+.45,2.45,1.35],
+    [-1.3,2.75,1.8],[-2.9,3.7,.4],[-2.9,5.0,-2.6],[-.6,6.8,-5],[2.6,9.4,-7]].map(([x,y,z],i)=>
+    [x,i<7?Math.min(y,look+(D-z)/F+z*PITCH-1.62*FLY):y,z,0]);   // 离开之前始终留在画面内
+  lut=[]; let L=0,a=pts[0]; const n=500;
+  for(let i=0;i<=n;i++){ const b=mixp(pts,i/n); L+=Math.hypot(b[0]-a[0],b[1]-a[1],b[2]-a[2]); lut.push([L,b[0],b[1],b[2]]); a=b; if(i===n/2) sJ=L; }
+  len=L;
+  const out=[], end=T0+(TJ-T0)*len/sJ;
+  for(let i=0;i<4200*Q;i++){                       // 沿途金粉
+    const t=T0+R()*(end-T0), q=at(dist(t)-.7*FLY*R()), j=()=>(R()-.5)*.34*FLY;
+    out.push(q.x+j(),q.y+.02+j()*.5,q.z+j(),0,0,0,.016+R()*R()*.042,10,R(),t+.03,0,0,0,R()*TAU);
+  }
+  for(let i=0;i<700*Q;i++) out.push(sx,0,sz,R(),0,0,.014+R()*R()*.034,11,R(),TL,0,0,0,R()*TAU);
+  trail=new Float32Array(out); upTrail();
+}
+const dist=t=>sJ*(t-T0)/(TJ-T0);
+function at(s){                                    // 路径上距离 s 处的位置与朝向
+  const get=d=>{ if(d<=0) d=.0001; if(d>=len) d=len-.0001; let a=0,b=lut.length-1; while(b-a>1){const m=(a+b)>>1; lut[m][0]<=d?a=m:b=m;}
+    const k=(d-lut[a][0])/(lut[b][0]-lut[a][0]||1); return [1,2,3].map(i=>mix(lut[a][i],lut[b][i],k)); };
+  const p=get(s), q=get(s+.18), o=get(s-.18), dx=q[0]-o[0],dy=q[1]-o[1],dz=q[2]-o[2];
+  return {x:p[0],y:p[1],z:p[2],yaw:Math.atan2(-dx,dz),tilt:Math.atan2(dy,Math.hypot(dx,dz))};
+}
+function santaAt(t){
+  const home={x:sx,y:Math.max(S.jump,0),z:sz,yaw:S.turn-.12,tilt:0,piv:0,sq:1,sc:SC};
+  if(t>=TL){ const a=t-TL; home.sq=1-.30*Math.exp(-4.5*a)*Math.cos(13*a); return home; }
+  const q=at(dist(Math.min(t,TJ)));
+  const seat={...q,y:q.y+.15*FLY,piv:0,sq:1,sc:FLY};
+  if(t<TJ) return seat;
+  const k=(t-TJ)/(TL-TJ), e=k*k*(3-2*k); let dy=home.yaw-q.yaw; dy=Math.atan2(Math.sin(dy),Math.cos(dy));
+  return {x:mix(seat.x,sx,k),z:mix(seat.z,sz,k),y:seat.y*(1-k)+3.4*k*(1-k),yaw:q.yaw+dy*e,tilt:q.tilt*(1-e)-TAU*e,piv:.65,sq:1+.10*Math.sin(k*Math.PI),sc:mix(FLY,SC,e)};
+}
+const place=(o,[x,y,z])=>{                         // 与网格着色器相同的变换
+  y=y*o.sq-o.piv; const c=Math.cos(o.tilt),n=Math.sin(o.tilt),Y=y*c+z*n+o.piv,Z=z*c-y*n,C=Math.cos(o.yaw),N=Math.sin(o.yaw);
+  return [o.x+(x*C-Z*N)*o.sc,o.y+Y*o.sc,o.z+(x*N+Z*C)*o.sc];
 };
 const breath=x=>(Math.exp(Math.sin(x))-.3679)/2.3504;
 
@@ -545,30 +642,39 @@ function draw(){
   gl.drawArrays(gl.TRIANGLES,0,3);
   gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT);
 
-  // 圣诞老人：灯亮之后蹦蹦跳跳入场
-  const e=Math.min(Math.max((S.t-7)/2.2,0),1), go=1-(1-e)**2;
-  const X=sx+(1-go)*4, Yp=Math.abs(Math.sin(go*Math.PI*4))*.22*(1-e)+Math.max(S.jump,0);
-  const tn=S.turn-.12-(1-go)*.9, lx=-.47*SC, lz=.16*SC;
-  const lan=[X+lx*Math.cos(tn)-lz*Math.sin(tn), Yp+.25*SC, sz+lx*Math.sin(tn)+lz*Math.cos(tn)];
-  S.santa=[X,sz,Yp];
+  const me=santaAt(S.t), lan=place(me,[-.47,.25,.16]);
+  S.santa=[me.x,me.z,me.y];
   const glow=[0,1,2].map(i=>pal[i]*.6+pal[i+3]*.4);
-  if(e>0){
+  if(S.t>T0){
     gl.useProgram(MP); gl.bindBuffer(gl.ARRAY_BUFFER,mbuf);
     let o=0; for(const [n,c] of [['aP',3],['aN',3],['aC',3],['aM',2]]){
       const l=gl.getAttribLocation(MP,n); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l,c,gl.FLOAT,false,44,o); o+=c*4; }
-    gl.uniform4f(mu.uAt,X,Yp,sz,SC); gl.uniform1f(mu.uTurn,tn); gl.uniform1f(mu.uTm,S.t);
+    gl.uniform1f(mu.uTm,S.t);
     gl.uniform3f(mu.uCam,D,look,PITCH); gl.uniform2f(mu.uP,F/asp,F);
     gl.uniform3f(mu.uGlow,...glow); gl.uniform3f(mu.uLan,...lan);
     gl.uniform1f(mu.uBr,breath(S.b-.6)); gl.uniform1f(mu.uLb,breath(S.b-.6));
-    gl.drawArrays(gl.TRIANGLES,0,MN);
+    const put=(k,to,o)=>{ gl.uniform4f(mu.uAt,o.x,o.y,o.z,o.sc); gl.uniform1f(mu.uTurn,o.yaw); gl.uniform1f(mu.uTilt,o.tilt||0);
+      gl.uniform1f(mu.uPiv,o.piv||0); gl.uniform1f(mu.uSq,o.sq||1); gl.drawArrays(gl.TRIANGLES,part_[k],part_[to]-part_[k]); };
+    put('santa','props',me);
+    const ground=clamp((S.t-TJ)/(TL-TJ)), g=clamp((S.t-TL-.2)/.55), pop=1+2.7*(g-1)**3+1.7*(g-1)**2;   // 礼物弹出
+    if(ground>0) put('shadow','sleigh',{x:sx,y:0,z:sz,yaw:S.turn-.12,sc:SC*ground*ground});
+    if(g>0) put('props','shadow',{...me,sq:1,sc:SC*pop});
+    const s0=dist(S.t);
+    if(s0<len-.1){
+      const sl=at(s0); put('sleigh','deer',{...sl,sc:FLY});
+      for(const [row,side] of [[1,-1],[1,1],[2,-1],[2,1]]){
+        const d=at(s0+FLY*(.55+row*1.02)), o=side*.22*FLY;
+        gl.uniform1f(mu.uTm,S.t+row*.13+side*.05);
+        put('deer',row===2&&side>0?'end':'nose',{x:d.x+Math.cos(d.yaw)*o,z:d.z+Math.sin(d.yaw)*o,y:d.y+.05*Math.sin(S.t*11+row*2+side),yaw:d.yaw,tilt:d.tilt,sc:FLY});
+      }
+    }
   }
 
   gl.useProgram(P); gl.uniform3f(u.uLan,...lan);
   gl.bindBuffer(gl.ARRAY_BUFFER,buf);
-  let o=0;
-  for(const [n,c] of [['aT',3],['aC',3],['aS',4],['aR',4]]){
+  const bind=()=>{ let o=0; for(const [n,c] of [['aT',3],['aC',3],['aS',4],['aR',4]]){
     const l=gl.getAttribLocation(P,n); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l,c,gl.FLOAT,false,56,o); o+=c*4;
-  }
+  } }; bind();
   gl.uniform1f(u.uT,S.t); gl.uniform1f(u.uB,S.b); gl.uniform1f(u.uYaw,S.yaw); gl.uniform1f(u.uPuff,S.puff);
   gl.uniform1f(u.uPx,cv.height*F/2); gl.uniform1f(u.uCap,cap);
   gl.uniform3f(u.uCam,D,look,PITCH); gl.uniform2f(u.uP,F/asp,F); gl.uniform3fv(u.uPal,pal);
@@ -577,6 +683,7 @@ function draw(){
   gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
   gl.enable(gl.BLEND); gl.blendFunc(gl.ONE,gl.ONE); gl.depthMask(false);
   gl.uniform1f(u.uSolid,0); gl.drawArrays(gl.POINTS,N1,N-N1);
+  if(S.t>T0){ gl.bindBuffer(gl.ARRAY_BUFFER,tbuf); bind(); gl.drawArrays(gl.POINTS,0,trail.length/14); }
   gl.depthMask(true);
 }
 S.draw=draw;
@@ -600,7 +707,7 @@ const start=()=>{ if(!S.run){S.run=true; last=performance.now(); requestAnimatio
 // ---------- 交互 ----------
 let drag=null;
 const onSanta=e=>{                               // 点到圣诞老人了吗
-  if(!S.santa||S.t<9) return false;
+  if(!S.santa||S.t<TL+.5) return false;
   const [x,z]=S.santa, k=h*F/2/(D-z), cx=w/2+x*k, foot=h/2+(look+z*Math.sin(PITCH))*k;
   return Math.abs(e.clientX-cx)<.55*k&&e.clientY<foot+.1*k&&e.clientY>foot-1.5*k;
 };

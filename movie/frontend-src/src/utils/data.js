@@ -1,0 +1,159 @@
+/* 站点配置里的几段文本都是自定义格式，统一在这里解析 */
+
+/** 轮播：每行 name,info,img,url */
+export function cleanText(html) {
+  if (!html) return ''
+  return String(html)
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+export function parseCarousel(raw) {
+  if (!raw) return []
+  return String(raw)
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const [name = '', info = '', img = '', url = ''] = line.split(',').map((s) => s.trim())
+      return { name: cleanText(name), info: cleanText(info), img, url }
+    })
+    .filter((it) => it.img || it.name)
+}
+
+/** 热门库：第一行接口地址，后面每行 分类名,type_id|分类名,type_id */
+export function parseHotDb(raw) {
+  const empty = { apiUrl: '', categories: [] }
+  if (!raw) return empty
+  const lines = String(raw)
+    .split('\n')
+    .map((s) => s.trim())
+    .filter(Boolean)
+  if (lines.length < 2) return empty
+  const apiUrl = lines[0]
+  const categories = lines[1]
+    .split('|')
+    .map((seg) => {
+      const [name, type] = seg.split(',').map((s) => (s || '').trim())
+      return { name, type }
+    })
+    .filter((c) => c.name && c.type)
+  return { apiUrl, categories }
+}
+
+/** 搜索源：每行 名称,接口地址,排除ID(|分隔),启用,试看,播放器类型,解析接口(|||分隔) */
+export function parseSearchApi(raw) {
+  if (!raw) return []
+  return String(raw)
+    .split('\n')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const cols = line.split(',').map((s) => (s || '').trim())
+      return {
+        name: cols[0] || '资源',
+        api: cols[1] || '',
+        excludeIds: (cols[2] || '').split('|').filter(Boolean),
+        enable: (cols[3] || 'yes') !== 'no',
+        playerType: (cols[5] || 'yes') !== 'no',
+        jsonConfig: (cols[6] || '')
+          .split('|||')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      }
+    })
+    .filter((s) => s.api && s.enable)
+}
+
+/** 播放地址：线路之间 $$$，集之间 #，集名与地址用最后一个 $ 分隔 */
+export function parsePlayUrl(raw) {
+  if (!raw) return []
+  return String(raw)
+    .split('$$$')
+    .map((block, li) => {
+      const episodes = block
+        .split('#')
+        .map((seg) => {
+          const s = seg.trim()
+          if (!s) return null
+          const idx = s.lastIndexOf('$')
+          if (idx === -1) return { name: `第${1}集`, url: s }
+          const name = s.slice(0, idx).trim() || '正片'
+          const url = s.slice(idx + 1).trim()
+          return url ? { name, url } : null
+        })
+        .filter(Boolean)
+      return { index: li, name: `线路${li + 1}`, episodes }
+    })
+    .filter((l) => l.episodes.length)
+}
+
+/** 从备注里提炼角标文案：更新至第12集 / 全24话 / HD */
+export function remarkBadge(vod) {
+  const r = (vod.vod_remarks || '').trim()
+  if (r) return r.length > 10 ? r.slice(0, 10) : r
+  if (vod.vod_total) return `全${vod.vod_total}话`
+  return ''
+}
+
+export function yearOf(vod) {
+  return (vod.vod_year || '').toString().trim()
+}
+
+export function areaOf(vod) {
+  return (vod.vod_area || '').toString().trim()
+}
+
+export function typeOf(vod) {
+  return (vod.type_name || '').toString().trim()
+}
+
+/** 观看历史：本地存 + 登录后同步 */
+const HISTORY_KEY = 'watchHistory'
+const HISTORY_MAX = 100
+
+export function readHistory() {
+  try {
+    return JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]')
+  } catch (e) {
+    return []
+  }
+}
+
+export function saveHistory(entry) {
+  if (!entry || !entry.vod_id) return readHistory()
+  const list = readHistory().filter((it) => String(it.vod_id) !== String(entry.vod_id))
+  list.unshift({ ...entry, updatedAt: Date.now() })
+  const next = list.slice(0, HISTORY_MAX)
+  localStorage.setItem(HISTORY_KEY, JSON.stringify(next))
+  return next
+}
+
+export function removeHistory(vodId) {
+  const next = readHistory().filter((it) => String(it.vod_id) !== String(vodId))
+  localStorage.setItem(HISTORY_KEY, JSON.stringify(next))
+  return next
+}
+
+export function clearHistory() {
+  localStorage.removeItem(HISTORY_KEY)
+  return []
+}
+
+export function timeAgo(ts) {
+  if (!ts) return ''
+  const diff = Date.now() - ts
+  const min = Math.floor(diff / 60000)
+  if (min < 1) return '刚刚'
+  if (min < 60) return `${min}分钟前`
+  const hour = Math.floor(min / 60)
+  if (hour < 24) return `${hour}小时前`
+  const day = Math.floor(hour / 24)
+  if (day < 30) return `${day}天前`
+  return new Date(ts).toLocaleDateString('zh-CN')
+}

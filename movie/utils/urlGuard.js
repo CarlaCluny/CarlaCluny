@@ -1,0 +1,302 @@
+/**
+ * 出站请求安全校验（SSRF 防护）
+ * ------------------------------------------------------------
+ * 后端有几个接口允许前端传入采集源 / 解析接口地址，再由服务器去请求。
+ * 如果不加限制，任何人都能让你的服务器去访问内网资源：
+ *   - 127.0.0.1 / 局域网段（192.168.x、10.x、172.16~31.x）
+ *   - 云主机元数据地址（169.254.169.254，能拿到实例凭据）
+ *   - 各类容器 / 内网面板端口
+ *
+ * 这里做三件事：
+ *   1. 只放行 http / https，拒绝带账号密码的 URL、拒绝各种非标准 IP 写法
+ *      （十进制 2130706433、八进制 0177.0.0.1、十六进制 0x7f.0.0.1 等）
+ *   2. 域名先解析成 IP，逐个校验，命中内网 / 环回 / 保留段直接拒绝
+ *   3. 请求时把连接的目标 IP 锁定在刚校验过的那个结果上（防 DNS 重绑定），
+ *      并手动处理重定向，每一跳都重新校验
+ *
+ * 如果确实需要采集自己内网的自建源，在 .env 里配置：
+ *   SSRF_ALLOW_HOSTS=api.my-lan.local,10.0.0.8
+ * 白名单只对完全一致的主机名生效，不做通配。
+ */
+
+const dns = require('dns');
+const net = require('net');
+const http = require('http');
+const https = require('https');
+const axios = require('axios');
+
+const DEFAULT_TIMEOUT = 10000;
+const MAX_REDIRECTS = 3;
+const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
+const MAX_BODY_BYTES = 1 * 1024 * 1024;
+
+const ALLOW_HOSTS = new Set(
+  String(process.env.SSRF_ALLOW_HOSTS || '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean)
+);
+
+const BLOCKED_HOSTNAMES = new Set([
+  'localhost',
+  'localhost.localdomain',
+  'ip6-localhost',
+  'ip6-loopback',
+  'metadata',
+  'metadata.google.internal',
+  'instance-data',
+]);
+
+const BLOCKED_SUFFIXES = ['.local', '.internal', '.localhost', '.home.arpa', '.lan', '.intranet'];
+
+// IPv4 保留 / 内网段
+const V4_BLOCKS = [
+  ['0.0.0.0', 8], // 本网络
+  ['10.0.0.0', 8], // 私有
+  ['100.64.0.0', 10], // 运营商级 NAT
+  ['127.0.0.0', 8], // 环回
+  ['169.254.0.0', 16], // 链路本地 / 云元数据
+  ['172.16.0.0', 12], // 私有
+  ['192.0.0.0', 24], // IETF 协议分配
+  ['192.0.2.0', 24], // 文档示例
+  ['192.88.99.0', 24], // 6to4 中继
+  ['192.168.0.0', 16], // 私有
+  ['198.18.0.0', 15], // 基准测试
+  ['198.51.100.0', 24], // 文档示例
+  ['203.0.113.0', 24], // 文档示例
+  ['224.0.0.0', 4], // 组播
+  ['240.0.0.0', 4], // 保留 / 广播
+];
+
+class SafeUrlError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'SafeUrlError';
+    this.code = 'SSRF_BLOCKED';
+  }
+}
+
+function ipv4ToInt(ip) {
+  const parts = ip.split('.').map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+  return ((parts[0] << 24) >>> 0) + (parts[1] << 16) + (parts[2] << 8) + parts[3];
+}
+
+function isBlockedIPv4(ip) {
+  const value = ipv4ToInt(ip);
+  if (value === null) return true;
+  return V4_BLOCKS.some(([base, prefix]) => {
+    const baseValue = ipv4ToInt(base);
+    const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
+    return (value & mask) === (baseValue & mask);
+  });
+}
+
+/**
+ * 兼容 inet_aton 的各种写法：127.1 / 2130706433 / 0x7f.0.0.1 / 0177.0.0.1
+ * 这些写法浏览器和 curl 都认，是最常用的绕过手段，必须先规范化再判断。
+ */
+function parseLooseIPv4(host) {
+  const parts = host.split('.');
+  if (!parts.length || parts.length > 4) return null;
+  const nums = [];
+  for (const part of parts) {
+    if (!part) return null;
+    let value;
+    if (/^0x[0-9a-f]+$/i.test(part)) value = parseInt(part, 16);
+    else if (/^0[0-7]+$/.test(part)) value = parseInt(part, 8);
+    else if (/^[0-9]+$/.test(part)) value = parseInt(part, 10);
+    else return null;
+    if (!Number.isFinite(value) || value < 0) return null;
+    nums.push(value);
+  }
+  const last = nums.pop();
+  if (!Number.isFinite(last) || last >= Math.pow(256, 4 - nums.length)) return null;
+  if (nums.some((n) => n > 255)) return null;
+  let value = last;
+  nums.forEach((n, i) => {
+    value += n * Math.pow(256, 3 - i);
+  });
+  return [(value >>> 24) & 255, (value >>> 16) & 255, (value >>> 8) & 255, value & 255].join('.');
+}
+
+function isBlockedIPv6(ip) {
+  const s = ip.toLowerCase().split('%')[0];
+  if (s === '::' || s === '::1') return true;
+  // fe80::/10 链路本地
+  if (/^fe[89ab]/.test(s)) return true;
+  // fec0::/10 站点本地（已废弃，但仍可能被路由到内网）
+  if (/^fe[cdef]/.test(s)) return true;
+  // fc00::/7 唯一本地地址
+  if (/^f[cd]/.test(s)) return true;
+  // IPv4 映射 ::ffff:192.168.1.1 / ::ffff:c0a8:101
+  const mappedDotted = s.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+  if (mappedDotted) return isBlockedIPv4(mappedDotted[1]);
+  const mappedHex = s.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (mappedHex) {
+    const hi = parseInt(mappedHex[1], 16);
+    const lo = parseInt(mappedHex[2], 16);
+    return isBlockedIPv4([(hi >> 8) & 255, hi & 255, (lo >> 8) & 255, lo & 255].join('.'));
+  }
+  // 6to4 2002:aabb:ccdd::/48
+  const sixToFour = s.match(/^2002:([0-9a-f]{1,4}):([0-9a-f]{1,4})/);
+  if (sixToFour) {
+    const hi = parseInt(sixToFour[1], 16);
+    const lo = parseInt(sixToFour[2], 16);
+    return isBlockedIPv4([(hi >> 8) & 255, hi & 255, (lo >> 8) & 255, lo & 255].join('.'));
+  }
+  // NAT64 64:ff9b::/96（点分十进制写法）
+  const nat64 = s.match(/^64:ff9b::(\d+\.\d+\.\d+\.\d+)$/);
+  if (nat64) return isBlockedIPv4(nat64[1]);
+  // NAT64 十六进制写法 64:ff9b::a9fe:a9fe（之前漏掉，可绕过打云元数据 169.254.169.254）
+  const nat64Hex = s.match(/^64:ff9b::([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (nat64Hex) {
+    const hi = parseInt(nat64Hex[1], 16);
+    const lo = parseInt(nat64Hex[2], 16);
+    return isBlockedIPv4([(hi >> 8) & 255, hi & 255, (lo >> 8) & 255, lo & 255].join('.'));
+  }
+  return false;
+}
+
+function isBlockedAddress(ip) {
+  if (net.isIPv4(ip)) return isBlockedIPv4(ip);
+  if (net.isIPv6(ip)) return isBlockedIPv6(ip);
+  return true; // 认不出来的格式一律不放行
+}
+
+function lookupAll(host) {
+  return new Promise((resolve, reject) => {
+    dns.lookup(host, { all: true, verbatim: true }, (err, addresses) => {
+      if (err) return reject(new SafeUrlError('域名解析失败: ' + host));
+      resolve((addresses || []).map((item) => item.address));
+    });
+  });
+}
+
+/**
+ * 校验一个 URL 是否可以由服务器出站访问。
+ * 通过则返回 { url, host, addresses }，addresses 为 null 表示命中白名单。
+ */
+async function assertSafeUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) throw new SafeUrlError('URL 为空');
+
+  let url;
+  try {
+    url = new URL(rawUrl.trim());
+  } catch (e) {
+    throw new SafeUrlError('URL 格式不合法');
+  }
+
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new SafeUrlError('只允许 http / https 协议');
+  }
+  if (url.username || url.password) {
+    throw new SafeUrlError('URL 不允许携带账号密码');
+  }
+
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (!host) throw new SafeUrlError('URL 缺少主机名');
+  if (host.length > 253) throw new SafeUrlError('主机名过长');
+
+  // 白名单：完全一致才放行（给自建内网采集源留的口子）
+  if (ALLOW_HOSTS.has(host)) {
+    return { url, host, addresses: null };
+  }
+
+  if (BLOCKED_HOSTNAMES.has(host)) throw new SafeUrlError('禁止访问的主机: ' + host);
+  for (const suffix of BLOCKED_SUFFIXES) {
+    if (host.endsWith(suffix)) throw new SafeUrlError('禁止访问的内网域名: ' + host);
+  }
+
+  const looseV4 = parseLooseIPv4(host);
+  let addresses;
+  if (looseV4) {
+    addresses = [looseV4];
+  } else if (net.isIPv6(host)) {
+    addresses = [host];
+  } else {
+    addresses = await lookupAll(host);
+  }
+
+  if (!addresses.length) throw new SafeUrlError('域名没有解析结果: ' + host);
+  for (const address of addresses) {
+    if (isBlockedAddress(address)) {
+      throw new SafeUrlError('禁止访问的地址: ' + host + ' -> ' + address);
+    }
+  }
+
+  return { url, host, addresses };
+}
+
+/**
+ * 安全出站请求。用法与 axios 基本一致，返回 axios response。
+ * options: { method, data, headers, timeout, maxRedirects }
+ */
+async function safeRequest(rawUrl, options = {}) {
+  const timeout = options.timeout || DEFAULT_TIMEOUT;
+  const maxRedirects = Number.isInteger(options.maxRedirects) ? options.maxRedirects : MAX_REDIRECTS;
+  const headers = { ...(options.headers || {}) };
+
+  let currentUrl = rawUrl;
+  let method = String(options.method || 'GET').toUpperCase();
+  let data = options.data;
+
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    const { url, addresses } = await assertSafeUrl(currentUrl);
+    const isHttps = url.protocol === 'https:';
+
+    // 把连接目标钉死在刚校验过的 IP 上，避免解析结果被换掉（DNS 重绑定）
+    const pinned = addresses && addresses[0];
+    const agentOptions = { keepAlive: false, timeout };
+    if (pinned) {
+      const family = net.isIPv6(pinned) ? 6 : 4;
+      // Node 20+ 默认以 { all: true } 调用 lookup，此时必须回调数组
+      agentOptions.lookup = (hostname, lookupOptions, callback) =>
+        lookupOptions && lookupOptions.all
+          ? callback(null, [{ address: pinned, family }])
+          : callback(null, pinned, family);
+    }
+    const agent = isHttps ? new https.Agent(agentOptions) : new http.Agent(agentOptions);
+
+    const response = await axios.request({
+      url: url.toString(),
+      method,
+      headers,
+      data,
+      timeout,
+      maxRedirects: 0,
+      proxy: false,
+      httpAgent: isHttps ? undefined : agent,
+      httpsAgent: isHttps ? agent : undefined,
+      maxContentLength: MAX_RESPONSE_BYTES,
+      maxBodyLength: MAX_BODY_BYTES,
+      validateStatus: (status) => status >= 200 && status < 400,
+      responseType: options.responseType || 'json',
+    });
+
+    if (response.status >= 300 && response.status < 400 && response.headers.location) {
+      const nextUrl = new URL(response.headers.location, url).toString();
+      // 301/302/303 对非 GET 请求按浏览器行为降级为 GET
+      if (
+        response.status === 303 ||
+        ((response.status === 301 || response.status === 302) && method !== 'GET' && method !== 'HEAD')
+      ) {
+        method = 'GET';
+        data = undefined;
+      }
+      currentUrl = nextUrl;
+      continue;
+    }
+
+    return response;
+  }
+
+  throw new SafeUrlError('重定向次数超过限制');
+}
+
+module.exports = {
+  SafeUrlError,
+  assertSafeUrl,
+  safeRequest,
+  isBlockedAddress,
+};

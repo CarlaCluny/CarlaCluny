@@ -80,8 +80,8 @@ test('QQ 登录信息只留在服务器', async () => {
   await post('/api/qq/logout'); assert.equal(fs.existsSync(f), false);
 });
 test('本地歌曲匹配歌手', async () => {
-  assert.deepEqual(await (await get('/api/match?name=日蚀&artist=林渡')).json(), { singerMid: 'S1', mid: 'A1' });
-  assert.deepEqual(await (await get('/api/match?name=x&artist=别人')).json(), { singerMid: '', mid: '' });
+  assert.deepEqual(await (await get('/api/match?name=日蚀&artist=林渡')).json(), { singerMid: 'S1', albumMid: '', mid: 'A1' });
+  assert.deepEqual(await (await get('/api/match?name=x&artist=别人')).json(), { singerMid: '', albumMid: '', mid: '' });
 });
 test('静态文件不能越界读取', async () => {
   assert.equal((await fetch(base + '/')).status, 200);

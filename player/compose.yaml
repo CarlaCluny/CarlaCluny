@@ -4,6 +4,7 @@ services:
     restart: unless-stopped
     environment:
       PLAYER_PASSWORD: ${PLAYER_PASSWORD:?请在 .env 里设置 PLAYER_PASSWORD}
+      CHKSZ_KEY: ${CHKSZ_KEY:-}
     ports:
       - "${BIND:-0.0.0.0}:${PORT:-8080}:8080"
     volumes:

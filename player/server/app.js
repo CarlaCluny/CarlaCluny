@@ -61,10 +61,10 @@ export function createApp({ qq, password, dataDir }) {
     for await (const c of req) { s += c; if (s.length > 4096) throw new HttpError(413, '内容太长'); }
     try { return JSON.parse(s) || {}; } catch { throw new HttpError(400, '格式不对'); }
   };
-  const resolveUrl = async (mid, media, fresh) => {
+  const resolveUrl = async (mid, media, fresh, info) => {
     const hit = urls.get(mid);
     if (!fresh && hit && hit.until > Date.now()) return hit.url;
-    const url = await qq.playUrl(mid, media, cookie);
+    const url = await qq.playUrl(mid, media, cookie, info);
     if (urls.size > 500) urls.clear();
     urls.set(mid, { url, until: Date.now() + 20 * 60e3 });
     return url;
@@ -87,19 +87,22 @@ export function createApp({ qq, password, dataDir }) {
     json(res, { ok: true }, 200, { 'Set-Cookie': `corona=${until}.${sign(until)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${90 * 86400}${secure}` });
   }
 
-  async function stream(req, res, mid, media) {
+  async function stream(req, res, mid, media, info) {
     const gone = new AbortController();
     res.on('close', () => gone.abort());
     const open = async (fresh) => {
-      const url = await resolveUrl(mid, media, fresh);
-      const headers = { Referer: 'https://y.qq.com/', 'User-Agent': 'Mozilla/5.0' };
+      const url = await resolveUrl(mid, media, fresh, info);
+      const headers = { 'User-Agent': 'Mozilla/5.0' };
+      if (/\.qq\.com$/.test(new URL(url).hostname)) headers.Referer = 'https://y.qq.com/';
       if (req.headers.range) headers.Range = req.headers.range;
       return fetch(url, { headers, signal: gone.signal });
     };
     let r = await open(false);
     if (r.status === 403 || r.status === 404) { await r.body?.cancel(); r = await open(true); }
     if (!r.ok) { await r.body?.cancel(); throw new HttpError(502, '歌曲打不开，可能限制了服务器所在地区'); }
-    const out = { 'Content-Type': r.headers.get('content-type') || 'audio/mpeg', 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, no-store' };
+    const type = r.headers.get('content-type') || '';
+    if (/^(text|application\/json)/i.test(type)) { await r.body?.cancel(); throw new HttpError(502, '拿到的不是歌曲文件，请稍后再试'); }
+    const out = { 'Content-Type': /^audio\//i.test(type) ? type : 'audio/mpeg', 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, no-store' };
     for (const h of ['content-length', 'content-range']) if (r.headers.get(h)) out[h] = r.headers.get(h);
     res.writeHead(r.status, out);
     await pipeline(Readable.fromWeb(r.body), res).catch(() => {});
@@ -107,7 +110,9 @@ export function createApp({ qq, password, dataDir }) {
 
   async function pic(res, kind, mid, small) {
     for (const size of small ? [300] : [800, 500, 300]) {
-      const r = await fetch(qq.picture(kind, mid, size), { signal: AbortSignal.timeout(12000) }).catch(() => null);
+      const src = await qq.picture(kind, mid, size);
+      if (!src) break;
+      const r = await fetch(src, { signal: AbortSignal.timeout(12000) }).catch(() => null);
       if (r?.ok && /^image\//.test(r.headers.get('content-type') || '')) {
         const data = Buffer.from(await r.arrayBuffer());
         res.writeHead(200, { 'Content-Type': r.headers.get('content-type'), 'Content-Length': data.length, 'Cache-Control': 'private, max-age=604800' });
@@ -145,6 +150,7 @@ export function createApp({ qq, password, dataDir }) {
     }
     if (req.method !== 'GET') throw new HttpError(405, '不支持');
     const media = MID.test(q.get('m') || '') ? q.get('m') : '';
+    const info = { name: (q.get('n') || '').slice(0, 80), artist: (q.get('a') || '').slice(0, 80), dur: Number(q.get('d')) || 0 };
     switch (name) {
       case 'me': return json(res, { qq: !!cookie });
       case 'search': {
@@ -153,16 +159,16 @@ export function createApp({ qq, password, dataDir }) {
       }
       case 'match': {   // 给本地歌曲找歌手海报和歌词
         const song = (q.get('name') || '').trim().slice(0, 80), artist = (q.get('artist') || '').trim().slice(0, 80);
-        if (!artist) return json(res, { singerMid: '', mid: '' });
+        if (!artist) return json(res, { singerMid: '', albumMid: '', mid: '' });
         const same = (x) => x.toLowerCase() === artist.toLowerCase();
         const by = (await qq.search((song + ' ' + artist).trim(), 1)).filter((s) => s.artist.split(' / ').some(same));
         const first = (list) => list.find((s) => same(s.artist.split(' / ')[0]));
         // 冷门歌搜不到时，只按歌手再找一次，至少海报能对上。
         const lead = first(by) || first(await qq.search(artist, 1));
-        return json(res, { singerMid: lead?.singerMid || '', mid: by.find((s) => s.name.toLowerCase() === song.toLowerCase())?.mid || '' });
+        return json(res, { singerMid: lead?.singerMid || '', albumMid: lead?.albumMid || '', mid: by.find((s) => s.name.toLowerCase() === song.toLowerCase())?.mid || '' });
       }
-      case 'stream': return stream(req, res, mid(), media);
-      case 'why': await resolveUrl(mid(), media, true); return json(res, { ok: true });
+      case 'stream': return stream(req, res, mid(), media, info);
+      case 'why': await resolveUrl(mid(), media, true, info); return json(res, { ok: true });
       case 'lyric': return json(res, { lrc: await qq.lyric(mid(), cookie) });
       case 'pic':
         if (!['singer', 'album'].includes(a) || !MID.test(b || '')) throw new HttpError(400, '图片编号不对');

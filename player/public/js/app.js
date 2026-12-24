@@ -133,6 +133,7 @@ function paintDots(k) { for (const d of document.querySelectorAll('.dot')) if (d
 const watcher = new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting) { watcher.unobserve(e.target); toneLater(e.target.song); } });
 
 /* ---------- 播放 ---------- */
+const ask = (s) => s.mid + '?' + new URLSearchParams({ m: s.media || '', n: s.name, a: s.artist, d: s.dur || 0 });
 let blobUrl = '', failed = 0, resumeAt = 0, loadTurn = 0;
 async function play(i, { from = 0, start = true } = {}) {
   const s = S.queue[i]; if (!s) return;
@@ -147,7 +148,7 @@ async function play(i, { from = 0, start = true } = {}) {
     if (!f?.file) { toast(`《${s.name}》的文件不在这台设备上，请重新添加`); $('toggle').classList.remove('wait'); return; }
     if (blobUrl) URL.revokeObjectURL(blobUrl);
     audio.src = blobUrl = URL.createObjectURL(f.file);
-  } else audio.src = `/api/stream/${s.mid}?m=${encodeURIComponent(s.media || '')}`;
+  } else audio.src = '/api/stream/' + ask(s);
   if (start) startAudio();
 }
 function startAudio() {
@@ -193,7 +194,7 @@ audio.addEventListener('error', async () => {
   const turn = loadTurn;
   $('toggle').classList.remove('wait');
   let why = '这个文件的格式，浏览器放不了';
-  if (!s.id.startsWith('local:')) { why = '歌曲中断了'; try { await api(`why/${s.mid}?m=${encodeURIComponent(s.media || '')}`); } catch (e) { why = e.message; } }
+  if (!s.id.startsWith('local:')) { why = '歌曲中断了'; try { await api('why/' + ask(s)); } catch (e) { why = e.message; } }
   if (turn !== loadTurn) return;
   toast(`《${s.name}》放不了：${why}`);
   // 连续三首都放不了就停下，免得一直空转。
@@ -367,10 +368,10 @@ function drawPanel() {
   for (const [s, i] of mine) out.push(row(s, i === S.at, () => { play(i); closeIfPhone(); }, () => removeAt(i), '移出列表', 'i-del'));
   if (!q && !S.queue.length) out.push(el('p', { class: 'tip' }, '列表是空的。在上面搜索，或到曲库添加本地音乐。'));
   if (q) {
-    if (S.finding) out.push(el('p', { class: 'tip' }, '正在搜索 QQ 音乐…'));
+    if (S.finding) out.push(el('p', { class: 'tip' }, '正在搜索…'));
     else if (S.findError) out.push(el('p', { class: 'tip' }, S.findError));
     else if (S.found) {
-      out.push(el('p', { class: 'cap' }, S.found.length ? `QQ 音乐，${S.found.length} 首` : 'QQ 音乐没有找到，换个词试试'));
+      out.push(el('p', { class: 'cap' }, S.found.length ? `在线歌曲，${S.found.length} 首` : '没有找到，换个词试试'));
       for (const s of S.found) out.push(row(s, s.id === song()?.id, () => { playSong(s); closeIfPhone(); }, () => addSong(s), '加入列表', 'i-add'));
     }
   }
@@ -560,12 +561,12 @@ async function enrich(s) {
   }) };
   if (s.artist && (!s.cover || !f.lrc)) {
     const m = await api(`match?name=${encodeURIComponent(s.name)}&artist=${encodeURIComponent(s.artist.split(' / ')[0])}`).catch(() => null);
-    if (m) { if (!s.cover) more.singerMid = m.singerMid; more.lyricMid = m.mid; }
+    if (m) { if (!s.cover) { more.singerMid = m.singerMid; more.albumMid = m.albumMid; } more.lyricMid = m.mid; }
   }
   for (const list of [S.local, S.queue, S.likes, S.recent]) for (const x of list) if (x.id === s.id) Object.assign(x, more);
   for (const k of ['local', 'queue', 'likes', 'recent']) save(k, S[k]);
   drawLibrary(); drawPanel();
-  if (song()?.id === s.id) { if (more.singerMid) showPoster(song()); if (!words.lines.length) loadLyric(song()); }
+  if (song()?.id === s.id) { if (more.singerMid || more.albumMid) showPoster(song()); if (!words.lines.length) loadLyric(song()); }
 }
 async function removeLocal(s) {
   await dropFile(s.id).catch(() => {});

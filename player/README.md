@@ -34,15 +34,17 @@ git pull && docker compose up -d --build
 
 ## QQ 音乐
 
-先检测服务器能不能用：
+在 `.env` 里填 `CHKSZ_KEY=你的密钥` 后，播放地址优先从 [ChKSz](https://api.chksz.com) 的 QQ 线路获取，失败时依次换成你登录的 QQ 账号、ChKSz 的网易云线路。QQ 搜索不通时也会改搜网易云，这时圆盘显示专辑封面。密钥只留在服务器，不要写进代码或发到公开的地方。改完 `.env` 运行 `docker compose up -d` 生效。
+
+检测服务器能不能用：
 
 ```bash
 docker compose exec player node server/check.js 周杰伦
 ```
 
-在播放器的「曲库」里点「登录 QQ 音乐」，用手机 QQ 扫码。能听什么由你的账号权限决定，不做破解。
+在播放器的「曲库」里点「登录 QQ 音乐」，用手机 QQ 扫码。登录后可以读取你的歌单。
 
-使用的是非官方接口 [qq-music-api](https://github.com/sansenjian/qq-music-api)，QQ 音乐改版后可能失效，也可能违反平台条款，请只供自己使用，建议用小号登录。登录信息只存在服务器的数据卷里。
+[qq-music-api](https://github.com/sansenjian/qq-music-api) 和 ChKSz 都是非官方接口，QQ 音乐改版后可能失效，也可能违反平台条款，请只供自己使用，建议用小号登录。登录信息只存在服务器的数据卷里。
 
 ## 本地音乐
 
@@ -60,4 +62,4 @@ PLAYER_PASSWORD=至少八位的密码 npm start
 npm test
 ```
 
-音源只在 `server/qq.js` 里。换音源时，写一个提供同样方法的文件，在 `server/index.js` 里替换即可。
+音源在 `server/qq.js` 和 `server/chksz.js` 里。换音源时，写一个提供同样方法的文件，在 `server/index.js` 里替换即可。

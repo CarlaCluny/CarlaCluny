@@ -15,7 +15,7 @@ const MODES = [['列表循环', 'i-loop'], ['单曲循环', 'i-one'], ['随机�
 const S = {
   queue: load('queue', []), at: load('at', 0), mode: load('mode', 0), vol: load('vol', 80),
   likes: load('likes', []), recent: load('recent', []), local: load('local', []), tones: load('tones', {}),
-  lists: [], pickList: 'likes', listSongs: {}, qq: false,
+  from: load('from', 'qq'), lists: [], pickList: 'likes', listSongs: {}, qq: false,
   found: null, finding: false, findError: '', term: '',
 };
 const song = () => S.queue[S.at];
@@ -368,10 +368,10 @@ function drawPanel() {
   for (const [s, i] of mine) out.push(row(s, i === S.at, () => { play(i); closeIfPhone(); }, () => removeAt(i), '移出列表', 'i-del'));
   if (!q && !S.queue.length) out.push(el('p', { class: 'tip' }, '列表是空的。在上面搜索，或到曲库添加本地音乐。'));
   if (q) {
-    if (S.finding) out.push(el('p', { class: 'tip' }, '正在搜索…'));
+    if (S.finding) out.push(el('p', { class: 'tip' }, `正在搜索${S.from === 'wy' ? '网易云' : ' QQ 音乐'}…`));
     else if (S.findError) out.push(el('p', { class: 'tip' }, S.findError));
     else if (S.found) {
-      out.push(el('p', { class: 'cap' }, S.found.length ? `在线歌曲，${S.found.length} 首` : '没有找到，换个词试试'));
+      out.push(el('p', { class: 'cap' }, S.found.length ? `${S.found[0].id.startsWith('wy:') ? (S.from === 'wy' ? '网易云' : 'QQ 音乐没搜到，换成网易云') : 'QQ 音乐'}，${S.found.length} 首` : '没有找到，换个词试试'));
       for (const s of S.found) out.push(row(s, s.id === song()?.id, () => { playSong(s); closeIfPhone(); }, () => addSong(s), '加入列表', 'i-add'));
     }
   }
@@ -401,10 +401,17 @@ let findTimer, findTurn = 0;
 async function findNow() {
   const q = S.term, turn = ++findTurn; if (!q) return;
   S.finding = true; S.findError = ''; drawPanel();
-  try { const r = await api('search?q=' + encodeURIComponent(q)); if (turn !== findTurn) return; S.found = r.songs; }
+  try { const r = await api(`search?from=${S.from}&q=${encodeURIComponent(q)}`); if (turn !== findTurn) return; S.found = r.songs; }
   catch (e) { if (turn !== findTurn) return; S.found = null; S.findError = e.message; }
   S.finding = false; drawPanel();
 }
+function drawFrom() { for (const b of document.querySelectorAll('#from button')) b.setAttribute('aria-pressed', b.dataset.from === S.from); }
+for (const b of document.querySelectorAll('#from button')) b.onclick = () => {
+  if (S.from === b.dataset.from) return;
+  S.from = b.dataset.from; save('from', S.from); drawFrom();
+  clearTimeout(findTimer); S.found = null; findNow();
+};
+drawFrom();
 let composing = false;
 function onFind() {
   S.term = $('find').value.trim(); S.found = null; S.findError = ''; S.finding = false; findTurn++;

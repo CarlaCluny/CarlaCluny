@@ -104,3 +104,9 @@ test('不断换地址猜密码也会被锁定', async () => {
   assert.equal(seen[0], 401); assert.equal(seen.at(-1), 429);
   assert.equal((await get('/api/me')).status, 200); // 已登录的不受影响
 });
+test('搜索可以指定网易云', async () => {
+  assert.equal((await get('/api/search?from=wy&q=a')).status, 503);
+  qq.searchWy = async (k) => [{ ...song, id: 'wy:1', mid: 'wy_1', name: k }];
+  assert.equal((await (await get('/api/search?from=wy&q=a')).json()).songs[0].id, 'wy:1');
+  assert.equal((await (await get('/api/search?from=qq&q=a')).json()).songs[0].id, 'qq:A1');
+});

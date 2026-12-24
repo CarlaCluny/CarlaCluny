@@ -34,7 +34,7 @@ git pull && docker compose up -d --build
 
 ## QQ 音乐
 
-在 `.env` 里填 `CHKSZ_KEY=你的密钥` 后，播放地址优先从 [ChKSz](https://api.chksz.com) 的 QQ 线路获取，失败时依次换成你登录的 QQ 账号、ChKSz 的网易云线路。QQ 搜索不通时也会改搜网易云，这时圆盘显示专辑封面。密钥只留在服务器，不要写进代码或发到公开的地方。改完 `.env` 运行 `docker compose up -d` 生效。
+在 `.env` 里填 `CHKSZ_KEY=你的密钥` 后，播放地址优先从 [ChKSz](https://api.chksz.com) 的 QQ 线路获取，失败时依次换成你登录的 QQ 账号、ChKSz 的网易云线路。搜索框下面可以切换「QQ 音乐」和「网易云」；QQ 搜不通时也会自动改搜网易云。网易云的歌，圆盘显示专辑封面。密钥只留在服务器，不要写进代码或发到公开的地方。改完 `.env` 运行 `docker compose up -d` 生效。
 
 检测服务器能不能用：
 

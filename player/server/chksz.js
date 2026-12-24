@@ -112,6 +112,7 @@ export function withChksz(qq, key, request) {
     ...qq,
     // QQ 自己的搜索带歌手海报和时长，所以排第一。
     search: (word, page) => firstOf(() => qq.search(word, page), () => ck.searchQQ(word), () => ck.searchWy(word)),
+    searchWy: (word) => ck.searchWy(word),
     async playUrl(mid, media, cookie, info) {
       if (wyId(mid)) return ck.playUrl(mid);
       const url = await firstOf(() => ck.playUrl(mid), () => qq.playUrl(mid, media, cookie), async () => { const t = await ck.twin(info); if (!t) throw new SourceError('没有同一首'); return ck.playUrl(t); });

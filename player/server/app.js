@@ -155,6 +155,10 @@ export function createApp({ qq, password, dataDir }) {
       case 'me': return json(res, { qq: !!cookie });
       case 'search': {
         const key = (q.get('q') || '').trim().slice(0, 80);
+        if (q.get('from') === 'wy') {
+          if (!qq.searchWy) throw new HttpError(503, '网易云要先在服务器的 .env 里填 CHKSZ_KEY，再重新启动播放器');
+          return json(res, { songs: key ? await qq.searchWy(key) : [] });
+        }
         return json(res, { songs: key ? await qq.search(key, 1) : [] });
       }
       case 'match': {   // 给本地歌曲找歌手海报和歌词

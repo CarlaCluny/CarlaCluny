@@ -70,9 +70,13 @@ nav a { padding: 12px 0 }
 .find svg { width: 20px; height: 20px; flex: none }
 #find { flex: 1; height: 44px; font-size: 16px; color: var(--ink); background: none; border: 0; outline: 0; appearance: none; -webkit-appearance: none }
 #find::placeholder { color: var(--mut); opacity: 1 }
+#from { display: flex; gap: 24px; flex: none; margin-top: 6px }
+#from button { min-height: 44px; color: var(--mut); border-bottom: 1px solid transparent }
+#from button:hover { color: var(--a1) }
+#from button[aria-pressed=true] { color: var(--a1); border-color: var(--a2) }
 #lists { flex: 1; min-height: 0; overflow: hidden auto; scrollbar-width: none; margin-left: -8px; padding-left: 8px; overscroll-behavior: contain }
 #lists::-webkit-scrollbar { display: none }
-.cap { margin: 20px 0 6px; font-size: 14px; color: var(--mut) }
+.cap { margin: 14px 0 6px; font-size: 14px; color: var(--mut) }
 .row { display: flex; align-items: center }
 .pick { flex: 1; display: flex; align-items: center; gap: 16px; min-height: 68px; text-align: left; outline-offset: -2px }
 .dot { flex: none; width: 42px; height: 42px; border-radius: 50%; outline: 1.5px solid transparent; outline-offset: 4px; background: radial-gradient(circle at 62% 38%, var(--c1) 0 22%, var(--c2) 23% 48%, var(--c3) 100%) }

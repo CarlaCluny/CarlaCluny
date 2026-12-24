@@ -169,7 +169,7 @@ dialog .acts { justify-content: center }
 [data-form=phone] .brand, [data-form=low] .brand { gap: 6px; margin-left: -12px; font-size: 20px }
 [data-form=phone] #menu, [data-form=low] #menu { display: grid }
 [data-form=phone] nav { gap: 22px }
-[data-form=phone] #poster { --d: min(85vw, 41vh, calc(100vh - 402px)); left: 50%; top: calc(var(--st) + 86px + (100% - var(--st) - 86px - 330px - var(--sb)) / 2) }
+[data-form=phone] #poster { --d: min(85vw, 41vh, calc(100vh - 402px)); left: 50%; top: calc(var(--st) + 122px + (100% - var(--st) - 122px - 330px - var(--sb)) / 2) }
 [data-form=phone] #now { left: 28px; right: 28px; bottom: calc(26px + var(--sb)); width: auto; margin: 0; text-align: left; transform: none; top: auto }
 [data-form=phone] #title { font-size: 40px }
 [data-form=phone] #meta { justify-content: space-between; margin: 4px 0 0; font-size: 15px }

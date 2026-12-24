@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { lineAt, paginate, parseLrc } from '../public/js/lrc.js';
+import { isCredit, lineAt, paginate, parseLrc } from '../public/js/lrc.js';
 import { contrast, luminance, mainTone, palette } from '../public/js/theme.js';
 import { fromFileName, parseFlac, parseId3 } from '../public/js/tags.js';
 import { toSong } from '../server/qq.js';
@@ -62,4 +62,12 @@ test('QQ 音乐新旧两种歌曲字段统一', () => {
   const b = toSong({ mid: 'A1', name: 'A & B', singer: [{ mid: 'S', name: '甲' }, { name: '乙' }], album: { mid: 'L', name: '集' }, interval: 200, file: { media_mid: 'M' } });
   assert.deepEqual(a, b); assert.equal(a.name, 'A & B');
   assert.equal(toSong({ mid: '../x' }), null);
+});
+test('歌词去掉制作信息，保留真正的歌词', () => {
+  for (const s of ['混音师 : 许环良', '作词：方文山', '词：易家扬', '曲 : 林俊杰', '制作人 : 周杰伦', '词/曲：某人', 'OP：某公司', 'Mixed by: Tom', '弦乐编写：某', '录音室 : 某', '弦乐四重奏 : 陈华超/周莹', '母带处理工程师：某', 'Recording Engineer：某', '吉他：某', '未经著作权人许可，不得翻唱']) assert.ok(isCredit(s), s);
+  for (const s of ['男：我爱你', '女：好', '合：一起走', '她说：再见', '我对你说：别走', '假如把犯得起的错', '有人问：为什么', '林俊杰：你好', 'Baby: I love you', '人：', '曲终人散']) assert.ok(!isCredit(s), s);
+  const r = parseLrc('[00:00.00]可惜没如果 - 林俊杰\n[00:01.00]词：易家扬\n[00:02.00]混音师 : 许环良\n[00:25.00]假如把犯得起的错');
+  assert.deepEqual(r.lines.map((l) => l.text), ['假如把犯得起的错']);
+  assert.equal(lineAt(r.lines, 23), -1);
+  assert.equal(parseLrc('[00:00]A - B\n[00:05]唱').lines.length, 2);
 });

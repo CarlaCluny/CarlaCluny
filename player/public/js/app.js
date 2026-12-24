@@ -309,7 +309,7 @@ function layout() {
   if (horizon) {
     const r = w * 1.154, top = $('now').offsetTop + $('controls').offsetTop - 62;
     ring.resize({ horizon: true, cx: w / 2, cy: top + r, r, max: 44, half: Math.asin(0.37) });
-  } else ring.resize({ cx: p.offsetLeft, cy: p.offsetTop, r: p.offsetWidth / 2 + 3, max: p.offsetWidth * 0.29 });
+  } else ring.resize({ top: form === 'phone' ? $('top').offsetTop + $('top').offsetHeight - 6 : 0, cx: p.offsetLeft, cy: p.offsetTop, r: p.offsetWidth / 2 + 3, max: p.offsetWidth * 0.29 });
   pageWords(); wakeFrame();
 }
 let framing = 0;

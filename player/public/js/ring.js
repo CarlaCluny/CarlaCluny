@@ -60,7 +60,12 @@ export class Ring {
       } else m = e ** 1.4 * (0.3 + 0.7 * n) * (0.76 + 0.24 * Math.sin(this.k * (3 + n * 4) + n * 20)) * 1.05;
       const want = (0.06 + m) * max * this.level;
       this.len[i] += (want - this.len[i]) * (still ? 1 : Math.min(1, dt * (want > this.len[i] ? 22 : 7)));
-      const L = this.len[i], c = Math.cos(a), s = Math.sin(a), r0 = g.horizon ? r + 1 : r * 1.012 + 1;
+      const c = Math.cos(a), s = Math.sin(a), r0 = g.horizon ? r + 1 : r * 1.012 + 1;
+      let L = this.len[i];
+      if (g.top && s < 0) {   // 靠近顶部导航时平滑收短，不盖住文字
+        const room = Math.max(5, (cy - g.top) / -s - r0);
+        L = room * (1 - Math.exp(-L / room));
+      }
       const lit = g.horizon ? a >= from && a <= head : i / N <= p;
       for (const [k, q] of [['l', 1], ['s', 0.45]]) {
         const P = path[(lit ? 'l' : 'd') + k];

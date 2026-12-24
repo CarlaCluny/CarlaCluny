@@ -1,0 +1,16 @@
+{
+  "name": "corona-player",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.9" },
+  "scripts": {
+    "start": "node server/index.js",
+    "check": "node server/check.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@fontsource/noto-serif-sc": "5.2.8",
+    "@sansenjian/qq-music-api": "2.6.0"
+  }
+}

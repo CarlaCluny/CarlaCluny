@@ -111,12 +111,13 @@ export function createApp({ qq, pan = null, password, dataDir }) {
   async function panStream(req, res, p) {
     const gone = new AbortController();
     res.on('close', () => gone.abort());
-    const { r, type } = await pan.stream(p, req.headers.range, gone.signal);
-    if (!r.ok || /^text\/html|json/i.test(r.headers.get('content-type') || '')) { await r.body?.cancel(); throw new HttpError(502, '夸克网盘没有给出文件，可能登录失效或被限制，请稍后再试'); }
-    const out = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, no-store' };
-    for (const h of ['content-length', 'content-range']) if (r.headers.get(h)) out[h] = r.headers.get(h);
-    res.writeHead(r.status, out);
-    await pipeline(Readable.fromWeb(r.body), res).catch(() => {});
+    const f = await pan.stream(p, req.headers.range, gone.signal);
+    if (f.status === 416) { res.writeHead(416, { 'Content-Range': `bytes */${f.total}` }); return res.end(); }
+    const out = { 'Content-Type': f.type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, no-store', 'Content-Length': f.to - f.from + 1 };
+    if (f.status === 206) out['Content-Range'] = `bytes ${f.from}-${f.to}/${f.total}`;
+    res.writeHead(f.status, out);
+    if (req.method === 'HEAD') return res.end();
+    await pipeline(Readable.from(f.body), res).catch((e) => { if (!gone.signal.aborted) logError('网盘歌曲中断', e?.message); });
   }
   async function panApi(req, res, act, q, post) {
     if (!pan) throw new HttpError(503, '夸克网盘要先在服务器的 .env 里填 OPENLIST_PASSWORD');
@@ -133,7 +134,7 @@ export function createApp({ qq, pan = null, password, dataDir }) {
       case 'list': return json(res, await pan.list(p));
       case 'search': return json(res, pan.search((q.get('q') || '').trim().slice(0, 80)));
       case 'stream': return panStream(req, res, p);
-      case 'why': { const { r } = await pan.stream(p, 'bytes=0-0', AbortSignal.timeout(20000)); await r.body?.cancel(); if (!r.ok) throw new HttpError(502, '夸克网盘没有给出文件，可能登录失效或被限制，请稍后再试'); return json(res, { ok: true }); }
+      case 'why': return json(res, await pan.why(p));
       case 'lyric': return json(res, { lrc: await pan.lyric(p) });
     }
     throw new HttpError(404, '没有这个功能');
@@ -195,6 +196,16 @@ export function createApp({ qq, pan = null, password, dataDir }) {
       }
       case 'match': {   // 给本地歌曲找歌手海报和歌词
         const song = (q.get('name') || '').trim().slice(0, 80), artist = (q.get('artist') || '').trim().slice(0, 80);
+        const where = (q.get('path') || '').slice(0, 1000).toLowerCase();
+        if (!artist && song && where) {   // 网盘里的歌没写歌手：搜歌名，看哪位歌手出现在文件夹名里
+          const plain = (x) => x.toLowerCase().replace(/[（(【\[].*$/, '').replace(/\s+/g, '');
+          const find = (list) => list.filter((s) => plain(s.name) === plain(song)).map((s) => ({ s, who: s.artist.split(' / ').find((a) => a.length > 1 && where.includes(a.toLowerCase())) })).find((x) => x.who);
+          const folder = where.split('/').slice(2, -1).join(' ').replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\b(wav|flac|mp3|cd\d*|\d+)\b/g, ' ').trim().slice(0, 40);
+          const hit = find(await qq.search(song, 1)) || (folder ? find(await qq.search(song + ' ' + folder, 1)) : null);
+          if (!hit) return json(res, { singerMid: '', albumMid: '', mid: '' });
+          const lead = hit.s.artist.split(' / ')[0] === hit.who;
+          return json(res, { artist: hit.s.artist, album: hit.s.album, singerMid: lead ? hit.s.singerMid : '', albumMid: hit.s.albumMid, mid: hit.s.mid });
+        }
         if (!artist) return json(res, { singerMid: '', albumMid: '', mid: '' });
         const same = (x) => x.toLowerCase() === artist.toLowerCase();
         const by = (await qq.search((song + ' ' + artist).trim(), 1)).filter((s) => s.artist.split(' / ').some(same));

@@ -181,7 +181,7 @@ audio.addEventListener('loadedmetadata', () => {
 audio.addEventListener('playing', () => {
   failed = 0; $('toggle').classList.remove('wait');
   const s = song(); if (!s) return;
-  if (s.path && !s.known) enrichPan(s);
+  if (s.path && (!s.known || !s.artist)) enrichPan(s);
   S.recent = [s, ...S.recent.filter((x) => x.id !== s.id)].slice(0, 100); save('recent', S.recent);
   if (S.pickList === 'recent') drawLibrary();
 });
@@ -199,7 +199,7 @@ audio.addEventListener('error', async () => {
   const turn = loadTurn;
   $('toggle').classList.remove('wait');
   let why = '这个文件的格式，浏览器放不了';
-  if (!s.id.startsWith('local:')) { why = '歌曲中断了'; try { await api(s.path ? panUrl('why', s) : 'why/' + ask(s)); } catch (e) { why = e.message; } }
+  if (!s.id.startsWith('local:')) { why = '歌曲中断了'; try { why = (await api(s.path ? panUrl('why', s) : 'why/' + ask(s))).note || why; } catch (e) { why = e.message; } }
   if (turn !== loadTurn) return;
   toast(`《${s.name}》放不了：${why}`);
   // 连续三首都放不了就停下，免得一直空转。
@@ -610,7 +610,11 @@ async function enrichPan(s) {
   if (Number.isFinite(audio.duration)) more.dur = Math.round(audio.duration);
   const t = await readTags(remoteFile(s));
   Object.assign(more, { name: t.name, artist: t.artist, album: t.album });
-  if (more.artist) {
+  if (!more.artist) {
+    const m = await api(`match?name=${encodeURIComponent(more.name)}&path=${encodeURIComponent(s.path)}`).catch(() => null);
+    if (!m) delete more.known;
+    else if (m.artist) Object.assign(more, { artist: m.artist, album: more.album || m.album, singerMid: m.singerMid, albumMid: m.albumMid, lyricMid: m.mid });
+  } else {
     const m = await api(`match?name=${encodeURIComponent(more.name)}&artist=${encodeURIComponent(more.artist.split(/ \/ |[/、&;]/)[0].trim())}`).catch(() => null);
     if (m) Object.assign(more, { singerMid: m.singerMid, albumMid: m.albumMid, lyricMid: m.mid }); else delete more.known;
   }

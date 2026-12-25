@@ -110,3 +110,8 @@ test('搜索可以指定网易云', async () => {
   assert.equal((await (await get('/api/search?from=wy&q=a')).json()).songs[0].id, 'wy:1');
   assert.equal((await (await get('/api/search?from=qq&q=a')).json()).songs[0].id, 'qq:A1');
 });
+test('没写歌手时，从文件夹名认歌手', async () => {
+  const m = async (path) => (await get('/api/match?name=日蚀&path=' + encodeURIComponent(path))).json();
+  assert.equal((await m('/夸克网盘/林渡 - 精选[WAV]/日蚀.wav')).artist, '林渡');
+  assert.equal((await m('/夸克网盘/杂/日蚀.wav')).artist, undefined);
+});

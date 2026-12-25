@@ -3,17 +3,26 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { MOUNT, cleanPath, createPan } from '../server/pan.js';
+import { MOUNT, cleanPath, createPan, sniff } from '../server/pan.js';
 
 // 仿 OpenList：行为照着它的源码写。
 function fake({ pass = 'good-pass' } = {}) {
-  const w = { storages: [], calls: [], scanned: false, tokens: 0, valid: '' };
+  const w = { storages: [], calls: [], scanned: false, tokens: 0, valid: '', parts: [], file: Buffer.concat([Buffer.from('fLaC'), Buffer.alloc(11 << 20, 7)]) };
   const tree = { '/': [['夸克网盘', 1]], '/夸克网盘': [['歌', 1], ['图.jpg'], ['说明.txt']], '/夸克网盘/歌': [['林俊杰 - 江南.mp3'], ['林俊杰 - 江南.lrc'], ['加密.ncm'], ['周杰伦 - 晴天.FLAC']] };
   const ok = (data) => ({ code: 200, message: 'success', data }), bad = (code, message, data) => ({ code, message, data });
   w.request = async (u, o = {}) => {
     const x = new URL(u), b = o.body && JSON.parse(o.body), J = (v) => new Response(JSON.stringify(v));
     w.calls.push([o.method || 'GET', x.pathname]);
-    if (x.pathname.startsWith('/p/')) return x.pathname.endsWith('.lrc') ? new Response('[00:01.00]一') : new Response('AUDIO', { status: o.headers.Range ? 206 : 200, headers: { 'content-type': 'application/octet-stream' } });
+    if (x.pathname.startsWith('/p/')) {
+      if (x.pathname.endsWith('.lrc')) return new Response('[00:01.00]一');
+      const m = /bytes=(\d+)-(\d+)/.exec(o.headers.Range), from = +m[1], to = Math.min(+m[2], w.file.length - 1);
+      w.parts.push([from, to]);
+      if (w.deny) return new Response('no', { status: w.deny });
+      let d = w.file.subarray(from, to + 1);
+      if (to - from + 1 > 10 << 20) d = d.subarray(0, 5);              // 真实行为：大段先回 206，随后断掉
+      if (w.cut && d.length > 1000) { w.cut--; d = d.subarray(0, 1000); } // 偶尔中途断开
+      return new Response(d, { status: 206, headers: { 'content-range': `bytes ${from}-${to}/${w.file.length}` } });
+    }
     if (x.pathname === '/api/auth/login') { if (b.password !== pass) return J(bad(401, 'wrong')); w.valid = 'T' + ++w.tokens; return J(ok({ token: w.valid })); }
     if (o.headers.Authorization !== w.valid) return J(bad(401, 'token is invalidated'));
     const st = w.storages.find((s) => s.mount_path === MOUNT);
@@ -63,8 +72,8 @@ test('只列歌曲和文件夹，播放固定走内网，歌词同名配对', as
   const [w, pan] = setup(); await pan.cookie('a=good');
   assert.deepEqual(await pan.list('/夸克网盘'), { dirs: ['/夸克网盘/歌'], songs: [] });
   assert.equal((await pan.list('/夸克网盘/歌/')).songs.length, 2);
-  const { r, type } = await pan.stream('/夸克网盘/歌/周杰伦 - 晴天.FLAC', 'bytes=0-1');
-  assert.equal(r.status, 206); assert.equal(type, 'audio/flac');
+  const f = await pan.stream('/夸克网盘/歌/周杰伦 - 晴天.FLAC', 'bytes=0-1');
+  assert.deepEqual([f.status, f.type, f.from, f.to, f.total], [206, 'audio/flac', 0, 1, w.file.length]);
   assert.equal(await pan.lyric('/夸克网盘/歌/林俊杰 - 江南.mp3'), '[00:01.00]一');
   assert.equal(await pan.lyric('/夸克网盘/歌/周杰伦 - 晴天.FLAC'), '');
   await assert.rejects(pan.stream('/夸克网盘/说明.txt'), /格式/);
@@ -81,4 +90,31 @@ test('登录过期自动重登；密码不对只试一次', async () => {
 test('文件位置不能越界', () => {
   for (const p of ['../x', '/a/../b', '/a/./b', 'a', '/a\\b', '/a\0']) assert.throws(() => cleanPath(p));
   assert.equal(cleanPath('//a//b/'), '/a/b'); assert.equal(cleanPath(''), '/');
+});
+test('大文件小段续取：中途断开也能拿到完整内容', async () => {
+  const [w, pan] = setup(); await pan.cookie('a=good'); w.cut = 3;
+  const p = '/夸克网盘/歌/周杰伦 - 晴天.FLAC', all = async (f) => { const b = []; for await (const c of f.body) b.push(c); return Buffer.concat(b); };
+  assert.ok((await all(await pan.stream(p))).equals(w.file));
+  assert.ok(w.parts.every(([a, b]) => b - a < 4 << 20));
+  const tail = await pan.stream(p, 'bytes=-10'); assert.equal((await all(tail)).length, 10);
+  assert.equal((await pan.stream(p, 'bytes=99999999-')).status, 416);
+});
+test('放不了时说出真正的原因', async () => {
+  const [w, pan] = setup(); await pan.cookie('a=good');
+  const p = '/夸克网盘/歌/林俊杰 - 江南.mp3';
+  assert.match((await pan.why(p)).note, /FLAC，11\.0MB/);
+  assert.equal((await pan.stream(p)).type, 'audio/flac');               // 扩展名写错也按真实格式
+  w.deny = 403; await assert.rejects(pan.why(p), /状态 403/); await assert.rejects(pan.stream('/夸克网盘/歌/周杰伦 - 晴天.FLAC'), /状态 403/);
+  w.deny = 0; w.file = Buffer.from('CTENFDAM........'); await assert.rejects(pan.why(p), /NCM/);
+  w.file = Buffer.from('{"code":31001,"message":"x"}'); await assert.rejects(pan.why(p), /不是歌曲/);
+});
+test('识别真实格式', () => {
+  const k = (...b) => sniff(Uint8Array.from(b.flatMap((x) => (typeof x === 'string' ? [...Buffer.from(x)] : x))), 'x/y').type;
+  assert.equal(k('ID3'), 'audio/mpeg'); assert.equal(k(0xff, 0xfb, 0x90), 'audio/mpeg'); assert.equal(k(0xff, 0xf1), 'audio/aac');
+  assert.equal(k(0, 0, 0, 32, 'ftypM4A '), 'audio/mp4'); assert.equal(k('RIFF1234WAVE'), 'audio/wav'); assert.equal(k('????'), 'x/y');
+});
+test('WAV：认得普通录音，挡住特殊编码', () => {
+  const wav = (tag) => { const b = Buffer.alloc(64); b.write('RIFF', 0); b.write('WAVEfmt ', 8); b.writeUInt16LE(tag, 20); b.writeUInt32LE(44100, 24); b.writeUInt32LE(176400, 28); b.writeUInt16LE(16, 34); return sniff(b, 'audio/wav'); };
+  assert.deepEqual(wav(1), { type: 'audio/wav', name: 'WAV 16位 44.1kHz', need: 172 });
+  assert.match(wav(0x2001).bad, /特殊编码/);
 });

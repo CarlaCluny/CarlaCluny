@@ -61,6 +61,8 @@ docker compose exec player node server/check.js 周杰伦
 
 播放器只读取文件，不会上传、改名或删除。能播放 MP3、M4A、FLAC、WAV、OGG，加密格式（`.ncm`、`.qmc` 等）和 APE 不行。
 
+歌放不了时，运行 `docker compose exec player node server/check-pan.js 歌名`，会显示格式、大小和下载速度。
+
 夸克改版导致连不上时，更新 OpenList：`docker compose --profile pan pull openlist`，再运行一次启动命令。
 
 忘了 `OPENLIST_PASSWORD`：运行 `docker compose --profile pan exec openlist ./openlist admin set 新密码`，再把 `.env` 改成一样的。

@@ -8,7 +8,31 @@ const AUDIO = { '.mp3': 'audio/mpeg', '.flac': 'audio/flac', '.m4a': 'audio/mp4'
 const ext = (p) => path.posix.extname(p).toLowerCase();
 const join = (dir, name) => (dir === '/' ? '' : dir) + '/' + name;
 const MAX_DIRS = 2000, MAX_SONGS = 20000, FRESH = 24 * 3600e3;
+const SEG = 4 << 20;   // 每次向 OpenList 要 4MB。超过 10MB 时它会多路下载，且没取到就先回复成功，容易中途断掉
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
 const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+
+// 看文件开头判断真实格式：扩展名和内容对不上的歌很常见，类型报错了 iPhone 会拒绝播放。
+export function sniff(b, fallback) {
+  const s = String.fromCharCode(...b.subarray(0, 16));
+  if (s.startsWith('fLaC')) return { type: 'audio/flac', name: 'FLAC' };
+  if (s.startsWith('RIFF') && s.slice(8, 12) === 'WAVE') {
+    if (b.length < 36 || s.slice(12, 16) !== 'fmt ') return { type: 'audio/wav', name: 'WAV' };
+    const v = new DataView(b.buffer, b.byteOffset, b.length), tag = v.getUint16(20, true);
+    if (![1, 3, 0xfffe].includes(tag)) return { bad: '这个 WAV 用了特殊编码，浏览器放不了' };
+    return { type: 'audio/wav', name: `WAV ${v.getUint16(34, true)}位 ${v.getUint32(24, true) / 1000}kHz`, need: Math.round(v.getUint32(28, true) / 1024) };
+  }
+  if (s.startsWith('OggS')) return { type: 'audio/ogg', name: 'OGG' };
+  if (s.slice(4, 8) === 'ftyp') return { type: 'audio/mp4', name: 'M4A' };
+  if (s.startsWith('ID3')) return fallback === 'audio/flac' ? { type: fallback, name: 'FLAC' } : { type: 'audio/mpeg', name: 'MP3' };
+  if (b[0] === 0xff && (b[1] & 0xf6) === 0xf0) return { type: 'audio/aac', name: 'AAC' };
+  if (b[0] === 0xff && (b[1] & 0xe0) === 0xe0) return { type: 'audio/mpeg', name: 'MP3' };
+  if (s.startsWith('CTENFDAM')) return { bad: '这是网易云的加密文件（NCM），放不了' };
+  if (s.startsWith('MAC ')) return { bad: '这是 APE 格式，浏览器放不了' };
+  if (s.startsWith('DSD ') || s.startsWith('FRM8')) return { bad: '这是 DSD 格式，浏览器放不了' };
+  if (/^\s*[<{]/.test(s)) return { bad: '夸克返回的不是歌曲，可能登录失效或限制了下载', retry: true };
+  return { type: fallback, name: '未知格式' };
+}
 
 export function cleanPath(v) {
   const p = String(v || '/');
@@ -18,6 +42,7 @@ export function cleanPath(v) {
 
 export function createPan({ url, password, dataDir, request = fetch, gap = 150 }) {
   const base = url.replace(/\/$/, ''), indexFile = path.join(dataDir, 'pan-index.json');
+  const heads = new Map();   // 文件位置 -> { type, name, total, until }
   let token = '', tokenAt = 0, blocked = 0, job = null, stop = 0;
   let index = { at: 0, files: [] };
   try { index = JSON.parse(fs.readFileSync(indexFile, 'utf8')); } catch { /* 还没扫描过 */ }
@@ -101,7 +126,41 @@ export function createPan({ url, password, dataDir, request = fetch, gap = 150 }
     if (d.is_dir || !d.raw_url) throw new SourceError('打不开这个文件');
     const u = new URL(d.raw_url, base);   // 只取路径，固定从内网的 OpenList 读
     if (!u.pathname.startsWith('/p/')) throw new SourceError('这个网盘在 OpenList 里要打开「Web 代理」才能播放');
-    return request(base + u.pathname + u.search, { headers, signal });
+    return request(base + u.pathname + u.search, { headers: { 'User-Agent': UA, ...headers }, signal });
+  }
+  // 取一段，确认真的拿到了内容才算成功。
+  async function part(p, from, to, signal) {
+    const r = await open(p, { Range: `bytes=${from}-${to}` }, signal);
+    const total = Number(/^bytes \d+-\d+\/(\d+)$/.exec(r.headers.get('content-range') || '')?.[1]) || 0;
+    if (r.status === 206 && total) return { r, total };
+    await r.body?.cancel();
+    throw new SourceError(r.status === 200 ? '网盘不支持分段读取，放不了' : `夸克拒绝了下载（状态 ${r.status}），可能是登录失效、会员限制或请求太频繁`);
+  }
+  async function head(p, signal) {
+    const hit = heads.get(p);
+    if (hit && hit.until > Date.now()) return hit;
+    const { r, total } = await part(p, 0, 63, signal), b = new Uint8Array(await r.arrayBuffer());
+    if (!b.length) throw new SourceError('夸克没有给出内容，请稍后再试');
+    const k = sniff(b, AUDIO[ext(p)]);
+    if (k.bad) throw new SourceError(k.bad);
+    if (heads.size > 500) heads.clear();
+    const h = { ...k, total, until: Date.now() + 3600e3 };
+    heads.set(p, h);
+    return h;
+  }
+  // 一段接一段往外送；断了就从断点继续，连续 4 次没有进展才放弃。
+  async function* pour(p, pos, end, first, signal) {
+    let bad = 0, next = first;
+    while (pos <= end) {
+      const at = pos;
+      try {
+        const { r } = next || await part(p, pos, Math.min(end, pos + SEG - 1), signal);
+        next = null;
+        for await (const c of r.body) { yield c; pos += c.length; }
+      } catch (e) { next = null; if (signal?.aborted) throw e; if (pos === at && bad >= 3) throw e; }
+      if (pos > at) bad = 0;
+      else { if (++bad > 3) throw new SourceError('夸克中断了下载'); await wait(300 * bad); }
+    }
   }
 
   return {
@@ -147,8 +206,24 @@ export function createPan({ url, password, dataDir, request = fetch, gap = 150 }
     async stream(p, range, signal) {
       p = cleanPath(p);
       if (!AUDIO[ext(p)]) throw new SourceError('这个格式放不了');
-      const r = await open(p, range ? { Range: range } : {}, signal);
-      return { r, type: AUDIO[ext(p)] };
+      const h = await head(p, signal), m = /^bytes=(\d*)-(\d*)$/.exec(range || '');
+      let from = 0, to = h.total - 1;
+      if (m && m[1]) { from = +m[1]; if (m[2]) to = Math.min(to, +m[2]); } else if (m && m[2]) from = Math.max(0, h.total - +m[2]);
+      if (from > to) return { status: 416, total: h.total };
+      const first = await part(p, from, Math.min(to, from + SEG - 1), signal);
+      return { status: m ? 206 : 200, type: h.type, from, to, total: h.total, body: pour(p, from, to, first, signal) };
+    },
+    // 播放失败后查原因：真的读 1MB，看格式和速度。
+    async why(p) {
+      p = cleanPath(p);
+      if (!AUDIO[ext(p)]) throw new SourceError('这个格式放不了');
+      heads.delete(p);
+      const h = await head(p, AbortSignal.timeout(20000)), t = Date.now(), want = Math.min(h.total, 1 << 20);
+      let got = 0;
+      try { const { r } = await part(p, 0, want - 1, AbortSignal.timeout(12000)); for await (const c of r.body) got += c.length; } catch (e) { if (!got) throw e instanceof SourceError ? e : new SourceError('夸克太久没有给出内容，请稍后再试'); }
+      const speed = Math.round(got / 1024 / Math.max(0.05, (Date.now() - t) / 1000)), info = `${h.name}，${(h.total / 1048576).toFixed(1)}MB，每秒 ${speed}KB`;
+      if (h.need && speed < h.need && got === want) return { ok: true, note: `夸克下载太慢（${info}），这首要每秒 ${h.need}KB 才流畅`, speed, got };
+      return { ok: true, note: got < want ? `夸克下载太慢或中途断开（${info}）` : `文件能读到，但浏览器没放出来（${info}）`, speed, got };
     },
     async lyric(p) {
       p = cleanPath(p);

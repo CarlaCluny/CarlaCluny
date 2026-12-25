@@ -2,13 +2,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { SourceError } from './qq.js';
+import { convert, plan, wavInfo } from './wav.js';
 
 export const MOUNT = '/夸克网盘';
 const AUDIO = { '.mp3': 'audio/mpeg', '.flac': 'audio/flac', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.opus': 'audio/ogg' };
 const ext = (p) => path.posix.extname(p).toLowerCase();
 const join = (dir, name) => (dir === '/' ? '' : dir) + '/' + name;
 const MAX_DIRS = 2000, MAX_SONGS = 20000, FRESH = 24 * 3600e3;
-const SEG = 4 << 20;   // 每次向 OpenList 要 4MB。超过 10MB 时它会多路下载，且没取到就先回复成功，容易中途断掉
+const SEG = 8 << 20;   // 每次向 OpenList 要 8MB。超过 10MB 时它会多路下载，且没取到就先回复成功，容易中途断掉
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
 const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
@@ -144,7 +145,12 @@ export function createPan({ url, password, dataDir, request = fetch, gap = 150 }
     const k = sniff(b, AUDIO[ext(p)]);
     if (k.bad) throw new SourceError(k.bad);
     if (heads.size > 500) heads.clear();
-    const h = { ...k, total, until: Date.now() + 3600e3 };
+    const h = { ...k, total, size: total, until: Date.now() + 3600e3 };
+    if (k.type === 'audio/wav') {
+      const read = async (from, len) => new Uint8Array(await (await part(p, from, Math.min(total, from + len) - 1, signal)).r.arrayBuffer());
+      h.conv = plan(await wavInfo(read, total));
+      if (h.conv) h.total = h.conv.total;
+    }
     heads.set(p, h);
     return h;
   }
@@ -210,6 +216,12 @@ export function createPan({ url, password, dataDir, request = fetch, gap = 150 }
       let from = 0, to = h.total - 1;
       if (m && m[1]) { from = +m[1]; if (m[2]) to = Math.min(to, +m[2]); } else if (m && m[2]) from = Math.max(0, h.total - +m[2]);
       if (from > to) return { status: 416, total: h.total };
+      if (h.conv) {
+        // 先拿到第一块再回复，免得答应了又给不出来。
+        const it = convert(h.conv, from, to, (a, b) => pour(p, a, b, null, signal)), one = await it.next();
+        const body = (async function* () { try { if (!one.done) { yield one.value; yield* it; } } finally { await it.return?.(); } })();
+        return { status: m ? 206 : 200, type: h.type, from, to, total: h.total, body };
+      }
       const first = await part(p, from, Math.min(to, from + SEG - 1), signal);
       return { status: m ? 206 : 200, type: h.type, from, to, total: h.total, body: pour(p, from, to, first, signal) };
     },
@@ -218,10 +230,10 @@ export function createPan({ url, password, dataDir, request = fetch, gap = 150 }
       p = cleanPath(p);
       if (!AUDIO[ext(p)]) throw new SourceError('这个格式放不了');
       heads.delete(p);
-      const h = await head(p, AbortSignal.timeout(20000)), t = Date.now(), want = Math.min(h.total, 1 << 20);
+      const h = await head(p, AbortSignal.timeout(20000)), t = Date.now(), want = Math.min(h.size, 1 << 20);
       let got = 0;
       try { const { r } = await part(p, 0, want - 1, AbortSignal.timeout(12000)); for await (const c of r.body) got += c.length; } catch (e) { if (!got) throw e instanceof SourceError ? e : new SourceError('夸克太久没有给出内容，请稍后再试'); }
-      const speed = Math.round(got / 1024 / Math.max(0.05, (Date.now() - t) / 1000)), info = `${h.name}，${(h.total / 1048576).toFixed(1)}MB，每秒 ${speed}KB`;
+      const speed = Math.round(got / 1024 / Math.max(0.05, (Date.now() - t) / 1000)), info = `${h.name}${h.conv ? `，已转成 16位 ${h.conv.outRate / 1000}kHz` : ''}，${(h.size / 1048576).toFixed(1)}MB，每秒 ${speed}KB`;
       if (h.need && speed < h.need && got === want) return { ok: true, note: `夸克下载太慢（${info}），这首要每秒 ${h.need}KB 才流畅`, speed, got };
       return { ok: true, note: got < want ? `夸克下载太慢或中途断开（${info}）` : `文件能读到，但浏览器没放出来（${info}）`, speed, got };
     },

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { MOUNT, cleanPath, createPan, sniff } from '../server/pan.js';
+import { HEAD, convert, header, plan, wavInfo } from '../server/wav.js';
 
 // 仿 OpenList：行为照着它的源码写。
 function fake({ pass = 'good-pass' } = {}) {
@@ -95,7 +96,7 @@ test('大文件小段续取：中途断开也能拿到完整内容', async () =>
   const [w, pan] = setup(); await pan.cookie('a=good'); w.cut = 3;
   const p = '/夸克网盘/歌/周杰伦 - 晴天.FLAC', all = async (f) => { const b = []; for await (const c of f.body) b.push(c); return Buffer.concat(b); };
   assert.ok((await all(await pan.stream(p))).equals(w.file));
-  assert.ok(w.parts.every(([a, b]) => b - a < 4 << 20));
+  assert.ok(w.parts.every(([a, b]) => b - a < 8 << 20));
   const tail = await pan.stream(p, 'bytes=-10'); assert.equal((await all(tail)).length, 10);
   assert.equal((await pan.stream(p, 'bytes=99999999-')).status, 416);
 });
@@ -117,4 +118,42 @@ test('WAV：认得普通录音，挡住特殊编码', () => {
   const wav = (tag) => { const b = Buffer.alloc(64); b.write('RIFF', 0); b.write('WAVEfmt ', 8); b.writeUInt16LE(tag, 20); b.writeUInt32LE(44100, 24); b.writeUInt32LE(176400, 28); b.writeUInt16LE(16, 34); return sniff(b, 'audio/wav'); };
   assert.deepEqual(wav(1), { type: 'audio/wav', name: 'WAV 16位 44.1kHz', need: 172 });
   assert.match(wav(0x2001).bad, /特殊编码/);
+});
+
+function hires({ rate = 192000, bits = 24, sec = 0.5, tones = [1000], junk = 0, ext = false }) {
+  const n = Math.round(rate * sec), by = bits / 8, data = Buffer.alloc(n * 2 * by);
+  for (let i = 0; i < n; i++) for (let c = 0; c < 2; c++) {
+    const v = tones.reduce((a, f) => a + 0.4 * Math.sin(2 * Math.PI * f * i / rate), 0) * (c ? 0.5 : 1);
+    data.writeIntLE(Math.round(v * (2 ** (bits - 1) - 1)), (i * 2 + c) * by, by);
+  }
+  const fmt = Buffer.alloc(ext ? 48 : 24); fmt.write('fmt '); fmt.writeUInt32LE(fmt.length - 8, 4); fmt.writeUInt16LE(ext ? 0xfffe : 1, 8); fmt.writeUInt16LE(2, 10); fmt.writeUInt32LE(rate, 12); fmt.writeUInt32LE(rate * 2 * by, 16); fmt.writeUInt16LE(2 * by, 20); fmt.writeUInt16LE(bits, 22); if (ext) fmt.writeUInt16LE(1, 32);
+  const j = Buffer.alloc(junk ? junk + 8 : 0); if (junk) { j.write('JUNK'); j.writeUInt32LE(junk, 4); }
+  const d = Buffer.alloc(8); d.write('data'); d.writeUInt32LE(data.length, 4);
+  const w = Buffer.concat([Buffer.from('RIFF....WAVE'), j, fmt, d, data]); w.writeUInt32LE(w.length - 8, 4); return w;
+}
+const infoOf = (w) => wavInfo(async (a, n) => w.subarray(a, a + n), w.length);
+const run = async (w, p, a = 0, b = p.total - 1, step = 7001) => { const o = []; for await (const c of convert(p, a, b, async function* (x, y) { for (let i = x; i <= y; i += step) yield w.subarray(i, Math.min(y + 1, i + step)); })) o.push(Buffer.from(c)); return Buffer.concat(o); };
+const level = (pcm, f, rate, ch = 0) => { let re = 0, im = 0, n = 0; for (let i = 2000; (i * 2 + ch) * 2 + 2 <= pcm.length - 8000; i++, n++) { const v = pcm.readInt16LE((i * 2 + ch) * 2) / 32768; re += v * Math.cos(2 * Math.PI * f * i / rate); im += v * Math.sin(2 * Math.PI * f * i / rate); } return 2 * Math.hypot(re, im) / n; };
+
+test('24位 192kHz 转成 16位 48kHz：声音不变，超高频不变成杂音', async () => {
+  const w = hires({ tones: [1000, 60000], junk: 9000, ext: true }), p = plan(await infoOf(w)), out = await run(w, p);
+  assert.deepEqual([p.rate, p.bits, p.outRate, out.length], [192000, 24, 48000, p.total]);
+  const back = await infoOf(out); assert.deepEqual([back.rate, back.bits, back.ch, back.frames], [48000, 16, 2, 24000]);
+  const pcm = out.subarray(HEAD);
+  assert.ok(Math.abs(level(pcm, 1000, 48000) - 0.4) < 0.002); assert.ok(Math.abs(level(pcm, 1000, 48000, 1) - 0.2) < 0.002);
+  assert.ok(level(pcm, 12000, 48000) < 0.0002);   // 60kHz 混叠后会落在 12kHz
+});
+test('从任意位置开始，内容和完整转换一致', async () => {
+  for (const o of [{}, { rate: 96000 }, { rate: 176400 }, { rate: 44100 }]) {
+    const w = hires({ ...o, sec: 0.2 }), p = plan(await infoOf(w)), full = await run(w, p);
+    assert.equal(full.length, p.total); assert.ok(full.subarray(0, HEAD).equals(header(p)));
+    for (const [a, b] of [[0, 1], [0, 43], [40, 50], [44, 44], [1001, 9999], [p.total - 5, p.total - 1], [20003, p.total - 1]]) assert.ok((await run(w, p, a, b, 997)).equals(full.subarray(a, b + 1)), `${p.rate} ${a}-${b}`);
+  }
+});
+test('CD 规格的 WAV 原样播放', async () => { assert.equal(plan(await infoOf(hires({ rate: 44100, bits: 16 }))), null); });
+test('网盘里的高规格 WAV 自动转换', async () => {
+  const [w, pan] = setup(); await pan.cookie('a=good'); w.file = hires({ sec: 1 });
+  const p = '/夸克网盘/歌/林俊杰 - 江南.mp3', f = await pan.stream(p, 'bytes=0-'); const b = []; for await (const c of f.body) b.push(c);
+  assert.deepEqual([f.status, f.type, f.total, Buffer.concat(b).length], [206, 'audio/wav', 44 + 48000 * 4, 44 + 48000 * 4]);
+  assert.match((await pan.why(p)).note, /WAV 24位 192kHz，已转成 16位 48kHz/);
 });

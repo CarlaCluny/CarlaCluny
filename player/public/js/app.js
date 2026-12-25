@@ -1,6 +1,6 @@
 import { GOLD, applyPalette, css, palette, toneOfImage } from './theme.js';
 import { lineAt, paginate, parseLrc } from './lrc.js';
-import { readTags } from './tags.js';
+import { fromFileName, readTags } from './tags.js';
 import { dropFile, getFile, load, putFile, save } from './store.js';
 import { Ring } from './ring.js';
 
@@ -16,6 +16,7 @@ const S = {
   queue: load('queue', []), at: load('at', 0), mode: load('mode', 0), vol: load('vol', 80),
   likes: load('likes', []), recent: load('recent', []), local: load('local', []), tones: load('tones', {}),
   from: load('from', 'qq'), lists: [], pickList: 'likes', listSongs: {}, qq: false,
+  panOn: false, pan: null, panDir: null, panMeta: load('pan', {}),
   found: null, finding: false, findError: '', term: '',
 };
 const song = () => S.queue[S.at];
@@ -64,7 +65,9 @@ $('gate').addEventListener('submit', async (e) => {
 });
 async function enter() {
   const me = await api('me');
-  S.qq = me.qq;
+  S.qq = me.qq; S.panOn = !!me.pan;
+  if (S.from === 'pan' && !S.panOn) S.from = 'qq';
+  drawFrom();
   $('gate').hidden = true; $('app').hidden = false;
   layout(); go(location.hash.slice(1)); drawPanel(); showSong(); drawLibrary();
   if (S.qq) loadLists();
@@ -133,6 +136,7 @@ function paintDots(k) { for (const d of document.querySelectorAll('.dot')) if (d
 const watcher = new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting) { watcher.unobserve(e.target); toneLater(e.target.song); } });
 
 /* ---------- 播放 ---------- */
+const panUrl = (act, s) => `pan/${act}?p=${encodeURIComponent(s.path)}`;
 const ask = (s) => s.mid + '?' + new URLSearchParams({ m: s.media || '', n: s.name, a: s.artist, d: s.dur || 0 });
 let blobUrl = '', failed = 0, resumeAt = 0, loadTurn = 0;
 async function play(i, { from = 0, start = true } = {}) {
@@ -148,7 +152,7 @@ async function play(i, { from = 0, start = true } = {}) {
     if (!f?.file) { toast(`《${s.name}》的文件不在这台设备上，请重新添加`); $('toggle').classList.remove('wait'); return; }
     if (blobUrl) URL.revokeObjectURL(blobUrl);
     audio.src = blobUrl = URL.createObjectURL(f.file);
-  } else audio.src = '/api/stream/' + ask(s);
+  } else audio.src = '/api/' + (s.path ? panUrl('stream', s) : 'stream/' + ask(s));
   if (start) startAudio();
 }
 function startAudio() {
@@ -177,6 +181,7 @@ audio.addEventListener('loadedmetadata', () => {
 audio.addEventListener('playing', () => {
   failed = 0; $('toggle').classList.remove('wait');
   const s = song(); if (!s) return;
+  if (s.path && !s.known) enrichPan(s);
   S.recent = [s, ...S.recent.filter((x) => x.id !== s.id)].slice(0, 100); save('recent', S.recent);
   if (S.pickList === 'recent') drawLibrary();
 });
@@ -194,7 +199,7 @@ audio.addEventListener('error', async () => {
   const turn = loadTurn;
   $('toggle').classList.remove('wait');
   let why = '这个文件的格式，浏览器放不了';
-  if (!s.id.startsWith('local:')) { why = '歌曲中断了'; try { await api('why/' + ask(s)); } catch (e) { why = e.message; } }
+  if (!s.id.startsWith('local:')) { why = '歌曲中断了'; try { await api(s.path ? panUrl('why', s) : 'why/' + ask(s)); } catch (e) { why = e.message; } }
   if (turn !== loadTurn) return;
   toast(`《${s.name}》放不了：${why}`);
   // 连续三首都放不了就停下，免得一直空转。
@@ -243,6 +248,7 @@ async function loadLyric(s) {
   if (!s) return;
   let lrc = '';
   if (s.id.startsWith('local:')) lrc = (await getFile(s.id).catch(() => null))?.lrc || '';
+  if (s.path) lrc = (await api(panUrl('lyric', s)).catch(() => ({}))).lrc || (await getFile(s.id).catch(() => null))?.lrc || '';
   const mid = s.mid || s.lyricMid;
   if (!lrc && mid) lrc = (await api('lyric/' + mid).catch(() => ({}))).lrc || '';
   if (turn === lyricTurn) setWords(lrc);
@@ -368,10 +374,11 @@ function drawPanel() {
   for (const [s, i] of mine) out.push(row(s, i === S.at, () => { play(i); closeIfPhone(); }, () => removeAt(i), '移出列表', 'i-del'));
   if (!q && !S.queue.length) out.push(el('p', { class: 'tip' }, '列表是空的。在上面搜索，或到曲库添加本地音乐。'));
   if (q) {
-    if (S.finding) out.push(el('p', { class: 'tip' }, `正在搜索${S.from === 'wy' ? '网易云' : ' QQ 音乐'}…`));
+    if (S.finding) out.push(el('p', { class: 'tip' }, `正在搜索${{ wy: '网易云', pan: '夸克网盘' }[S.from] || ' QQ 音乐'}…`));
     else if (S.findError) out.push(el('p', { class: 'tip' }, S.findError));
     else if (S.found) {
-      out.push(el('p', { class: 'cap' }, S.found.length ? `${S.found[0].id.startsWith('wy:') ? (S.from === 'wy' ? '网易云' : 'QQ 音乐没搜到，换成网易云') : 'QQ 音乐'}，${S.found.length} 首` : '没有找到，换个词试试'));
+      if (S.from === 'pan') out.push(el('p', { class: 'cap' }, (S.found.length ? `夸克网盘，${S.found.length} 首` : S.scanning == null ? '夸克网盘里没有找到' : '还没搜到') + (S.scanning == null ? '' : `（正在扫描网盘，已找到 ${S.scanning} 首歌，稍后再搜会更全）`)));
+      else out.push(el('p', { class: 'cap' }, S.found.length ? `${S.found[0].id.startsWith('wy:') ? (S.from === 'wy' ? '网易云' : 'QQ 音乐没搜到，换成网易云') : 'QQ 音乐'}，${S.found.length} 首` : '没有找到，换个词试试'));
       for (const s of S.found) out.push(row(s, s.id === song()?.id, () => { playSong(s); closeIfPhone(); }, () => addSong(s), '加入列表', 'i-add'));
     }
   }
@@ -401,11 +408,16 @@ let findTimer, findTurn = 0;
 async function findNow() {
   const q = S.term, turn = ++findTurn; if (!q) return;
   S.finding = true; S.findError = ''; drawPanel();
+  if (S.from === 'pan') {
+    try { const r = await api('pan/search?q=' + encodeURIComponent(q)); if (turn !== findTurn) return; S.found = r.songs.map(panSong); S.scanning = r.scanning; }
+    catch (e) { if (turn !== findTurn) return; S.found = null; S.findError = e.message; }
+    S.finding = false; drawPanel(); return;
+  }
   try { const r = await api(`search?from=${S.from}&q=${encodeURIComponent(q)}`); if (turn !== findTurn) return; S.found = r.songs; }
   catch (e) { if (turn !== findTurn) return; S.found = null; S.findError = e.message; }
   S.finding = false; drawPanel();
 }
-function drawFrom() { for (const b of document.querySelectorAll('#from button')) b.setAttribute('aria-pressed', b.dataset.from === S.from); }
+function drawFrom() { for (const b of document.querySelectorAll('#from button')) { b.hidden = b.dataset.from === 'pan' && !S.panOn; b.setAttribute('aria-pressed', b.dataset.from === S.from); } }
 for (const b of document.querySelectorAll('#from button')) b.onclick = () => {
   if (S.from === b.dataset.from) return;
   S.from = b.dataset.from; save('from', S.from); drawFrom();
@@ -454,9 +466,9 @@ $('ring').addEventListener('pointermove', (e) => { const p = at(e); $('ring').st
 for (const e of ['pointerup', 'pointercancel']) $('ring').addEventListener(e, () => { drag = false; });
 
 addEventListener('keydown', (e) => {
-  if ($('app').hidden || $('qq-dialog').open || e.ctrlKey || e.metaKey || e.altKey) return;
+  if ($('app').hidden || $('qq-dialog').open || $('pan-dialog').open || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === 'Escape') { if (document.activeElement === $('find')) $('find').blur(); else closeIfPhone(); return; }
-  if (e.target.closest?.('input, button, a')) return;
+  if (e.target.closest?.("input, button, a, textarea")) return;
   if (e.key === ' ') { e.preventDefault(); toggle(); }
   else if (e.key === 'ArrowRight') audio.currentTime += 5;
   else if (e.key === 'ArrowLeft') audio.currentTime -= 5;
@@ -470,7 +482,7 @@ function go(v) {
   for (const a of document.querySelectorAll('nav a')) a.dataset.go === v ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
   $('library').inert = v !== 'library'; $('now').inert = v === 'library';
   if (location.hash.slice(1) !== v) history.replaceState(null, '', '#' + v);
-  if (v === 'library') drawLibrary();
+  if (v === 'library') { drawLibrary(); if (S.pickList === 'pan') openPan(); }
   if (form !== 'desk') setOpen(false);
   if (!$('app').hidden && !body.classList.contains('boot')) layout();
 }
@@ -480,6 +492,7 @@ addEventListener('resize', () => { if (!$('app').hidden && !(mobile && document.
 /* ---------- 曲库 ---------- */
 const lists = () => [
   { id: 'likes', name: '我的收藏', songs: S.likes }, { id: 'recent', name: '最近播放', songs: S.recent }, { id: 'local', name: '本地音乐', songs: S.local },
+  ...(S.panOn ? [{ id: 'pan', name: '夸克网盘', songs: S.panDir?.songs, count: S.pan?.count || 0, label: S.pan?.connected ? (S.pan.scanning != null ? '正在扫描' : S.pan.count + ' 首') : '未连接' }] : []),
   ...S.lists.map((l) => ({ ...l, remote: true, songs: S.listSongs[l.id] })),
 ];
 const PHASE = [300, 73, 45, -52, -79, 100, -30, 58, -100];
@@ -504,12 +517,13 @@ function drawLibrary() {
   $('hello').textContent = hour >= 18 || hour < 5 ? '今晚想听什么' : '今天想听什么';
   $('qq').textContent = S.qq ? '退出 QQ 音乐' : '登录 QQ 音乐';
   if (!all.some((l) => l.id === S.pickList)) S.pickList = 'likes';
-  $('moons').replaceChildren(...all.map((l, i) => el('button', { class: 'moon', 'aria-pressed': String(l.id === S.pickList), onclick: () => pickList(l.id) }, moon(i), el('b', {}, l.name), el('span', {}, (l.songs?.length ?? l.count) + ' 首'))));
+  $('moons').replaceChildren(...all.map((l, i) => el('button', { class: 'moon', 'aria-pressed': String(l.id === S.pickList), onclick: () => pickList(l.id) }, moon(i), el('b', {}, l.name), el('span', {}, l.label || (l.songs?.length ?? l.count) + ' 首'))));
   const cur = all.find((l) => l.id === S.pickList), songs = cur.songs || [];
-  $('list-name').textContent = cur.name; $('play-all').hidden = !songs.length;
+  $('list-name').textContent = cur.id === 'pan' && S.panDir && S.panDir.path !== '/' ? base(S.panDir.path) : cur.name; $('play-all').hidden = !songs.length;
   $('play-all').onclick = () => playList(songs, S.mode === 2 ? Math.floor(Math.random() * songs.length) : 0);
   const empty = { likes: '还没有收藏。播放时点一下心形，就会出现在这里。', recent: '还没有播放记录。', local: '还没有本地音乐。点「添加本地音乐」选择文件，同名的 .lrc 歌词可以一起选。' };
-  $('songs').replaceChildren(...(songs.length ? songs.map((s, i) => {
+  const isPan = cur.id === 'pan';
+  $('songs').replaceChildren(...(isPan ? panRows() : []), ...(isPan && !songs.length ? [] : songs.length ? songs.map((s, i) => {
     const del = cur.id === 'local', b = el('button', { class: 'icon line', 'aria-label': `${del ? '删除' : '加入列表'}《${s.name}》`, onclick: () => (del ? removeLocal(s) : addSong(s)) });
     b.append(icon(del ? 'i-del' : 'i-add'));
     const d = el('div', { class: 'song' }, el('button', { class: 'go', onclick: () => playList(songs, i) }, el('b', {}, s.name), el('span', {}, s.artist || '未知歌手'), el('span', {}, s.album || ''), el('i', {}, s.dur ? mmss(s.dur) : '')), b);
@@ -521,6 +535,7 @@ function markSongs() { for (const d of document.querySelectorAll('#songs .song')
 function playList(songs, i) { S.queue = songs.map((s) => ({ ...s })); play(i); go('play'); }
 async function pickList(id) {
   S.pickList = id; drawLibrary();
+  if (id === 'pan') return openPan();
   const l = S.lists.find((x) => x.id === id);
   if (!l || S.listSongs[id]) return;
   l.error = '';
@@ -531,6 +546,117 @@ async function loadLists() {
   try { S.lists = (await api('playlists')).lists; } catch (e) { toast(e.message); }
   drawLibrary();
 }
+
+/* ---------- 夸克网盘 ---------- */
+const base = (p) => p.slice(p.lastIndexOf('/') + 1), up = (p) => p.slice(0, p.lastIndexOf('/')) || '/';
+function panSong(path) {
+  const id = 'pan:' + path;
+  return { id, path, dur: 0, album: '', ...fromFileName(base(path)), ...S.panMeta[id] };
+}
+async function openPan() {
+  try { S.pan = await api('pan/state'); } catch (e) { S.pan = { error: e.message }; }
+  if (S.pan.connected && !S.panDir) return openDir('/');
+  drawLibrary();
+}
+let dirTurn = 0;
+async function openDir(path) {
+  const turn = ++dirTurn, was = S.panDir;
+  S.panDir = { path, home: was?.home || '/', dirs: [], songs: [], loading: true }; drawLibrary();
+  try {
+    const d = await api('pan/list?p=' + encodeURIComponent(path));
+    if (turn !== dirTurn) return;
+    // 只接了一个网盘时，直接进去，不用多点一层。
+    if (path === '/' && d.dirs.length === 1 && !d.songs.length) { S.panDir.home = d.dirs[0]; return openDir(d.dirs[0]); }
+    S.panDir = { ...S.panDir, dirs: d.dirs, songs: d.songs.map(panSong), loading: false };
+  } catch (e) { if (turn !== dirTurn) return; S.panDir = { ...S.panDir, loading: false, error: e.message }; }
+  drawLibrary();
+}
+function panRows() {
+  const st = S.pan, d = S.panDir, tip = (t) => el('p', { class: 'tip' }, t);
+  const btn = (t, f) => el('button', { class: 'ghost', onclick: f }, t);
+  if (!st) return [tip('正在连接…')];
+  if (st.error) return [tip(st.error)];
+  if (!st.connected) return [tip(st.quark === 'lost' ? '夸克网盘的登录失效了，重新连接一次就好。' : '连接后，可以直接播放网盘里的歌。播放器只读取文件，不会改动或删除。'), btn('连接夸克网盘', showPan)];
+  const row = (t, ic, f) => { const b = el('button', { class: 'dir line', onclick: f }); b.append(icon(ic), t); return el('div', { class: 'song' }, b); };
+  const out = [el('div', { class: 'acts' }, btn('重新扫描', async () => { try { await api('pan/rescan', {}); toast('正在扫描，新加的歌稍后就能搜到'); S.panDir && openDir(S.panDir.path); openPan(); } catch (e) { toast(e.message); } }), btn('断开网盘', leavePan))];
+  if (!d) return out;
+  if (d.path !== d.home && d.path !== '/') out.push(row('返回上一层：' + (up(d.path) === '/' ? '全部网盘' : base(up(d.path))), 'i-up', () => openDir(up(d.path))));
+  if (d.loading) out.push(tip('正在读取文件夹…'));
+  else if (d.error) out.push(tip(d.error));
+  else {
+    for (const x of d.dirs) out.push(row(base(x), 'i-dir', () => openDir(x)));
+    if (!d.dirs.length && !d.songs.length) out.push(tip('这个文件夹里没有能播放的歌。'));
+  }
+  return out;
+}
+async function leavePan() {
+  if (!confirm('断开夸克网盘？网盘里的文件不受影响。')) return;
+  try { await api('pan/logout', {}); S.pan = null; S.panDir = null; toast('已断开夸克网盘'); openPan(); } catch (e) { toast(e.message); }
+}
+// 只读文件开头一小段，取出内嵌的歌名、歌手、封面。
+const remoteFile = (s) => ({
+  name: base(s.path),
+  slice: (a, b) => ({ async arrayBuffer() {
+    const r = await fetch('/api/' + panUrl('stream', s), { headers: { Range: `bytes=${a}-${Math.min(b, a + (/\.flac$/i.test(s.path) ? 1.5e6 : 4e6)) - 1}` } });
+    if (r.status !== 206) { r.body?.cancel(); throw new Error('不支持分段读取'); }
+    return r.arrayBuffer();
+  } }),
+});
+const panBusy = new Set();
+async function enrichPan(s) {
+  if (panBusy.has(s.id)) return;
+  panBusy.add(s.id);
+  const more = { known: 1 };
+  if (Number.isFinite(audio.duration)) more.dur = Math.round(audio.duration);
+  const t = await readTags(remoteFile(s));
+  Object.assign(more, { name: t.name, artist: t.artist, album: t.album });
+  if (more.artist) {
+    const m = await api(`match?name=${encodeURIComponent(more.name)}&artist=${encodeURIComponent(more.artist.split(/ \/ |[/、&;]/)[0].trim())}`).catch(() => null);
+    if (m) Object.assign(more, { singerMid: m.singerMid, albumMid: m.albumMid, lyricMid: m.mid }); else delete more.known;
+  }
+  if (t.cover || t.lrc) { try { await putFile(s.id, { cover: t.cover, lrc: t.lrc }); more.cover = !!t.cover && !more.singerMid; } catch { /* 空间不够就不存封面 */ } }
+  const keys = Object.keys(S.panMeta); if (keys.length > 1500) keys.slice(0, 500).forEach((k) => { delete S.panMeta[k]; dropFile(k).catch(() => {}); });
+  S.panMeta[s.id] = more; save('pan', S.panMeta);
+  for (const list of [S.queue, S.likes, S.recent, S.panDir?.songs || []]) for (const x of list) if (x.id === s.id) Object.assign(x, more);
+  for (const k of ['queue', 'likes', 'recent']) save(k, S[k]);
+  panBusy.delete(s.id);
+  drawPanel(); drawLibrary();
+  if (song()?.id === s.id) showSong();
+}
+let panTurn = 0;
+function panWay(cookie) {
+  $('pan-scan').hidden = cookie; $('pan-form').hidden = !cookie; $('pan-again').hidden = cookie;
+  $('pan-way').textContent = cookie ? '改用扫码' : '改用 Cookie'; $('pan-err').textContent = '';
+  if (cookie) panTurn++; else panQr();
+}
+function showPan() { $('pan-dialog').showModal(); panWay(false); }
+function panDone() { $('pan-dialog').close(); $('pan-cookie').value = ''; S.panDir = null; toast('夸克网盘已连接，正在扫描歌曲'); openPan(); }
+async function panQr() {
+  const turn = ++panTurn, on = () => turn === panTurn;
+  $('pan-qr').replaceChildren(); $('pan-msg').textContent = '正在取二维码…';
+  try {
+    const { img } = await api('pan/qr', {});
+    if (!on()) return;
+    $('pan-qr').replaceChildren(el('img', { src: img, alt: '夸克登录二维码' }));
+    $('pan-msg').textContent = mobile ? '截图保存，打开夸克 App 的扫一扫，从相册选这张图。确认后回到这里。' : '用夸克 App 扫一扫，并在手机上确认。';
+    const end = Date.now() + 5 * 60e3;
+    while (Date.now() < end) {
+      await new Promise((r) => setTimeout(r, 4000));
+      if (!on()) return;
+      const { state } = await api('pan/check', {});
+      if (!on()) return;
+      if (state === 'ok') return panDone();
+      if (state === 'expired') break;
+    }
+    $('pan-msg').textContent = '没有登录成功。请刷新二维码再试，或改用 Cookie。';
+  } catch (e) { if (on()) $('pan-msg').textContent = e.message; }
+}
+$('pan-again').onclick = panQr; $('pan-way').onclick = () => panWay($('pan-form').hidden); $('pan-close').onclick = () => $('pan-dialog').close();
+$('pan-dialog').addEventListener('close', () => { panTurn++; });
+$('pan-form').addEventListener('submit', async (e) => {
+  e.preventDefault(); $('pan-err').textContent = '正在连接…';
+  try { await api('pan/cookie', { cookie: $('pan-cookie').value }); panDone(); } catch (err) { $('pan-err').textContent = err.message; }
+});
 
 /* ---------- 本地音乐 ---------- */
 $('add-local').onclick = () => $('files').click();

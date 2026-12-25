@@ -32,6 +32,8 @@
   <symbol id="i-one" viewBox="0 0 24 24"><path d="M4 11V9.5A3.5 3.5 0 0 1 7.5 6H20M17 3l3 3-3 3M20 13v1.5a3.5 3.5 0 0 1-3.5 3.5H4M7 21l-3-3 3-3M11 10.5l1.5-1V15"/></symbol>
   <symbol id="i-mix" viewBox="0 0 24 24"><path d="M3 6h3.5c4.5 0 6.5 12 11 12H21M18 15l3 3-3 3M3 18h3.5c1.700 0 3-1.700 4.100-3.900M13.300 9.900C14.5 7.700 15.800 6 17.5 6H21M18 3l3 3-3 3"/></symbol>
   <symbol id="i-add" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-dir" viewBox="0 0 24 24"><path d="M3 19V5.5h6l2 2.5h10v11z"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M20 19v-6a4 4 0 0 0-4-4H4M9 4L4 9l5 5"/></symbol>
   <symbol id="i-del" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
 </svg>
 
@@ -72,6 +74,7 @@
     <div id="from" role="group" aria-label="搜索来源">
       <button data-from="qq">QQ 音乐</button>
       <button data-from="wy">网易云</button>
+      <button data-from="pan" hidden>夸克</button>
     </div>
     <div id="lists"></div>
   </section>
@@ -117,9 +120,24 @@
 
 <dialog id="qq-dialog" aria-labelledby="qq-title">
   <h2 id="qq-title">登录 QQ 音乐</h2>
-  <div id="qr"></div>
-  <p id="qr-msg" role="status"></p>
+  <div id="qr" class="qr"></div>
+  <p id="qr-msg" class="qr-msg" role="status"></p>
   <div class="acts"><button id="qr-again" class="ghost">刷新二维码</button><button id="qr-close" class="ghost">关闭</button></div>
+</dialog>
+<dialog id="pan-dialog" aria-labelledby="pan-title">
+  <h2 id="pan-title">连接夸克网盘</h2>
+  <div id="pan-scan">
+    <div id="pan-qr" class="qr"></div>
+    <p id="pan-msg" class="qr-msg" role="status"></p>
+    <p class="note">扫码换取登录信息时，会经过第三方服务 api.extscreen.com。介意的话请用 Cookie。</p>
+  </div>
+  <form id="pan-form" hidden>
+    <label for="pan-cookie">用电脑登录 pan.quark.cn，把 Cookie 粘贴到这里。它只会存到你自己的服务器。</label>
+    <textarea id="pan-cookie" rows="5" autocomplete="off" spellcheck="false" required></textarea>
+    <p id="pan-err" class="qr-msg" role="alert"></p>
+    <button class="solid" type="submit">连接</button>
+  </form>
+  <div class="acts"><button id="pan-again" class="ghost">刷新二维码</button><button id="pan-way" class="ghost">改用 Cookie</button><button id="pan-close" class="ghost">关闭</button></div>
 </dialog>
 <p id="toast" role="status"></p>
 </body>

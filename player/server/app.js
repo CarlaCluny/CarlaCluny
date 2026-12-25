@@ -16,7 +16,7 @@ const MID = /^\w{1,32}$/;
 
 class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }
 
-export function createApp({ qq, password, dataDir }) {
+export function createApp({ qq, pan = null, password, dataDir }) {
   if (!password || password.length < 8) throw new Error('请设置 PLAYER_PASSWORD，至少 8 位');
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const secretFile = path.join(dataDir, 'secret');
@@ -55,10 +55,10 @@ export function createApp({ qq, password, dataDir }) {
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers });
     res.end(JSON.stringify(data));
   };
-  const body = async (req) => {
+  const body = async (req, max = 4096) => {
     if (!/^application\/json/.test(req.headers['content-type'] || '')) throw new HttpError(415, '格式不对');
     let s = '';
-    for await (const c of req) { s += c; if (s.length > 4096) throw new HttpError(413, '内容太长'); }
+    for await (const c of req) { s += c; if (s.length > max) throw new HttpError(413, '内容太长'); }
     try { return JSON.parse(s) || {}; } catch { throw new HttpError(400, '格式不对'); }
   };
   const resolveUrl = async (mid, media, fresh, info) => {
@@ -108,6 +108,37 @@ export function createApp({ qq, password, dataDir }) {
     await pipeline(Readable.fromWeb(r.body), res).catch(() => {});
   }
 
+  async function panStream(req, res, p) {
+    const gone = new AbortController();
+    res.on('close', () => gone.abort());
+    const { r, type } = await pan.stream(p, req.headers.range, gone.signal);
+    if (!r.ok || /^text\/html|json/i.test(r.headers.get('content-type') || '')) { await r.body?.cancel(); throw new HttpError(502, '夸克网盘没有给出文件，可能登录失效或被限制，请稍后再试'); }
+    const out = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, no-store' };
+    for (const h of ['content-length', 'content-range']) if (r.headers.get(h)) out[h] = r.headers.get(h);
+    res.writeHead(r.status, out);
+    await pipeline(Readable.fromWeb(r.body), res).catch(() => {});
+  }
+  async function panApi(req, res, act, q, post) {
+    if (!pan) throw new HttpError(503, '夸克网盘要先在服务器的 .env 里填 OPENLIST_PASSWORD');
+    const p = q.get('p') || '/';
+    if (post && !/^application\/json/.test(req.headers['content-type'] || '')) throw new HttpError(415, '格式不对');
+    if (post) switch (act) {
+      case 'qr': return json(res, await pan.qr());
+      case 'check': return json(res, await pan.check());
+      case 'cookie': return json(res, await pan.cookie((await body(req, 20000)).cookie));
+      case 'logout': await pan.logout(); return json(res, { ok: true });
+      case 'rescan': pan.rescan(); return json(res, { ok: true });
+    } else switch (act) {
+      case 'state': return json(res, await pan.state());
+      case 'list': return json(res, await pan.list(p));
+      case 'search': return json(res, pan.search((q.get('q') || '').trim().slice(0, 80)));
+      case 'stream': return panStream(req, res, p);
+      case 'why': { const { r } = await pan.stream(p, 'bytes=0-0', AbortSignal.timeout(20000)); await r.body?.cancel(); if (!r.ok) throw new HttpError(502, '夸克网盘没有给出文件，可能登录失效或被限制，请稍后再试'); return json(res, { ok: true }); }
+      case 'lyric': return json(res, { lrc: await pan.lyric(p) });
+    }
+    throw new HttpError(404, '没有这个功能');
+  }
+
   async function pic(res, kind, mid, small) {
     for (const size of small ? [300] : [800, 500, 300]) {
       const src = await qq.picture(kind, mid, size);
@@ -129,6 +160,7 @@ export function createApp({ qq, password, dataDir }) {
     if (!authed(req)) throw new HttpError(401, '请先输入访问密码');
     const [name, a, b] = p.split('/');
     const mid = () => { if (!MID.test(a || '')) throw new HttpError(400, '歌曲编号不对'); return a; };
+    if (name === 'pan' && ['GET', 'POST'].includes(req.method)) return panApi(req, res, a, q, post);
     if (post) {
       if (p === 'logout') return json(res, { ok: true }, 200, { 'Set-Cookie': 'corona=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0' });
       if (p === 'qq/start') {
@@ -152,7 +184,7 @@ export function createApp({ qq, password, dataDir }) {
     const media = MID.test(q.get('m') || '') ? q.get('m') : '';
     const info = { name: (q.get('n') || '').slice(0, 80), artist: (q.get('a') || '').slice(0, 80), dur: Number(q.get('d')) || 0 };
     switch (name) {
-      case 'me': return json(res, { qq: !!cookie });
+      case 'me': return json(res, { qq: !!cookie, pan: !!pan });
       case 'search': {
         const key = (q.get('q') || '').trim().slice(0, 80);
         if (q.get('from') === 'wy') {

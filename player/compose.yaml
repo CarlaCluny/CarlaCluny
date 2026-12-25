@@ -5,10 +5,25 @@ services:
     environment:
       PLAYER_PASSWORD: ${PLAYER_PASSWORD:?请在 .env 里设置 PLAYER_PASSWORD}
       CHKSZ_KEY: ${CHKSZ_KEY:-}
+      OPENLIST_PASSWORD: ${OPENLIST_PASSWORD:-}
     ports:
       - "${BIND:-0.0.0.0}:${PORT:-8080}:8080"
     volumes:
       - data:/data
+  # 夸克网盘：docker compose --profile pan up -d
+  # 只在内网给播放器用；后台只绑定本机，不对外开放。
+  openlist:
+    image: openlistteam/openlist:latest
+    profiles: [pan]
+    restart: unless-stopped
+    user: "0:0"   # 官方镜像默认用户没有数据目录的写权限
+    environment:
+      OPENLIST_ADMIN_PASSWORD: ${OPENLIST_PASSWORD:-}
+      UMASK: "077"
+    ports:
+      - "127.0.0.1:${OPENLIST_PORT:-5244}:5244"
+    volumes:
+      - openlist:/opt/openlist/data
   # 有域名时启用，自动申请 HTTPS 证书：docker compose --profile https up -d
   https:
     image: caddy:2-alpine
@@ -22,4 +37,5 @@ services:
       - caddy:/data
 volumes:
   data:
+  openlist:
   caddy:

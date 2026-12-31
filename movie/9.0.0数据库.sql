@@ -133,7 +133,7 @@ CREATE TABLE IF NOT EXISTS `web_info` (
 
 -- 正在导出表  movie.web_info 的数据：~1 rows (大约)
 INSERT INTO `web_info` (`id`, `web_title`, `icon_url`, `logo_url`, `web_url`, `carousel`, `web_switch`, `notice`, `hot_list`, `search_pw`, `search_pw_text`, `search_pw_url`, `search_api`, `play_center_ad`, `play_bottom_ad`, `home_top_ad`, `home_bottom_ad`, `search_ad`, `feedback_api`, `hito_switch`, `hot_switch`, `hot_db`, `webuser_switch`, `app_version`, `irf_info`, `short`, `short_search`, `short_json_url`, `web_pw`, `web_pw_text`, `web_pw_url`, `vip_switch`, `source_name`, `vip_url`, `play_stop_ad`) VALUES
-	(1, '影视站', '/images/favicon.png', '/images/logo.png', 'https://example.com', '', 'yes', '', '', '', '', '', '', '', '', '', '', '', '', 'yes', 'yes', '', 'yes', '9.0.0', '', '', '', '', '', '', '', 'no', '', '', '');
+	(1, '影视站', '/images/favicon.png', '', 'https://example.com', '', 'yes', '', '', '', '', '', '', '', '', '', '', '', '', 'yes', 'yes', '', 'yes', '9.0.0', '', '', '', '', '', '', '', 'no', '', '', '');
 
 /*!40103 SET TIME_ZONE=IFNULL(@OLD_TIME_ZONE, 'system') */;
 /*!40101 SET SQL_MODE=IFNULL(@OLD_SQL_MODE, '') */;

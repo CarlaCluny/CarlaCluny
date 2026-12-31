@@ -12,7 +12,7 @@ const { site } = useSite()
 const cardKey = ref('')
 const submitting = ref(false)
 
-const buyUrl = computed(() => (site.value?.info?.vip_url || '').trim())
+const buyUrl = computed(() => (site.info?.vip_url || '').trim())
 const expireText = computed(() => (vipExpire.value ? String(vipExpire.value).slice(0, 10) : ''))
 
 const perks = [

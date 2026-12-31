@@ -113,7 +113,12 @@ export function typeOf(vod) {
   return (vod.type_name || '').toString().trim()
 }
 
-/** 观看历史：本地存 + 登录后同步 */
+/** 不同采集源的影片 ID 会重复，识别同一部片要带上采集源 */
+export function sameVod(a, b) {
+  return String(a?.vod_id) === String(b?.vod_id) && (a?.api || '') === (b?.api || '')
+}
+
+/** 观看历史：本地存，登录后由 utils/historySync 同步到云端 */
 const HISTORY_KEY = 'watchHistory'
 const HISTORY_MAX = 100
 
@@ -125,19 +130,21 @@ export function readHistory() {
   }
 }
 
-export function saveHistory(entry) {
-  if (!entry || !entry.vod_id) return readHistory()
-  const list = readHistory().filter((it) => String(it.vod_id) !== String(entry.vod_id))
-  list.unshift({ ...entry, updatedAt: Date.now() })
+export function writeHistory(list) {
   const next = list.slice(0, HISTORY_MAX)
   localStorage.setItem(HISTORY_KEY, JSON.stringify(next))
   return next
 }
 
-export function removeHistory(vodId) {
-  const next = readHistory().filter((it) => String(it.vod_id) !== String(vodId))
-  localStorage.setItem(HISTORY_KEY, JSON.stringify(next))
-  return next
+export function saveHistory(entry) {
+  if (!entry || !entry.vod_id) return readHistory()
+  const list = readHistory().filter((it) => !sameVod(it, entry))
+  list.unshift({ ...entry, updatedAt: Date.now() })
+  return writeHistory(list)
+}
+
+export function removeHistory(item) {
+  return writeHistory(readHistory().filter((it) => !sameVod(it, item)))
 }
 
 export function clearHistory() {

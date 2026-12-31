@@ -33,7 +33,14 @@ const slides = computed(() => {
   }))
 })
 
-const hotPicks = computed(() => list.value.slice(1, 5))
+const weekHits = (v) => Number(v.vod_hits_week) || 0
+/** 采集源给了周播放量才排热播榜，没给就只当推荐位，不标名次 */
+const hasRank = computed(() => list.value.some((v) => weekHits(v) > 0))
+const hotPicks = computed(() =>
+  hasRank.value
+    ? [...list.value].sort((a, b) => weekHits(b) - weekHits(a)).slice(0, 4)
+    : list.value.slice(1, 5)
+)
 
 async function loadPage(reset = false) {
   if (!mainApi.value) return
@@ -131,11 +138,11 @@ watch(
 
       <aside class="side" v-if="hotPicks.length">
         <div class="side-head">
-          <h3>本周热播</h3>
+          <h3>{{ hasRank ? '本周热播' : '推荐追番' }}</h3>
           <span class="muted">{{ activeName || '精选' }}</span>
         </div>
         <button v-for="(v, i) in hotPicks" :key="v.vod_id || i" class="mini" @click="openDetail(v)">
-          <span class="rank" :class="'r' + i">{{ i + 1 }}</span>
+          <span v-if="hasRank" class="rank" :class="'r' + i">{{ i + 1 }}</span>
           <span class="mini-poster">
             <img v-if="v.vod_pic" :src="v.vod_pic" alt="" loading="lazy" />
           </span>

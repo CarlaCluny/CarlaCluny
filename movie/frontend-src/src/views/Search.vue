@@ -20,7 +20,7 @@ const searched = ref(false)
 const HISTORY_KEY = 'searchHistory'
 
 const hotWords = computed(() => {
-  const raw = site.value?.info?.hot_list || ''
+  const raw = site.info?.hot_list || ''
   return raw
     .split(',')
     .map((s) => s.trim())

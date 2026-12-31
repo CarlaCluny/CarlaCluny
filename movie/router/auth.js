@@ -1,4 +1,10 @@
 const IIlI1llI = require('express'), li11liiI = IIlI1llI['Router'](), {db: IIiIIII1} = require('../db/index'), II1IiI11 = require('bcryptjs'), l1liI111 = require('jsonwebtoken'), {createCaptcha: l1iIl1II} = require('../utils/captcha'), iIliilI1 = require('../utils/secrets')['USER_JWT_SECRET'], llIiIiI1 = process['env']['USER_JWT_EXPIRES_IN'] || '7d';
+const { mergeHistory, replaceHistory } = require('../utils/history');
+/** 会员已过期的按非会员返回，口径与 /user-status 一致 */
+function withVipStatus(user) {
+  const expired = user.vip_expire_time && new Date(user.vip_expire_time) < new Date();
+  return { ...user, is_vip: Number(user.is_vip) === 1 && !expired ? 1 : 0 };
+}
 li11liiI['get']('/captcha', (Illil1I, I1ililIi) => {
   const i1IiII = {
       'NTSBV': function (iI111i1l) {
@@ -516,7 +522,7 @@ li11liiI['get']('/check-session', iiiIll1, (Iili1i1I, IIIIl1ii) => {
       'BTRso': '查询用户信息失败:',
       'zqBXZ': '服务器内部错误',
       'QXHKO': '用户不存在',
-      'twNBV': 'SELECT id, username, email, nickname, avatar, phone, created_at, last_login_time FROM users WHERE id = ?'
+      'twNBV': 'SELECT id, username, email, nickname, avatar, phone, created_at, last_login_time, is_vip, vip_expire_time FROM users WHERE id = ?'
     }, ili1i1li = I1ilIIl['user']['id'], lll1li1i = iIillI1i['twNBV'];
   IIiIIII1['query'](lll1li1i, [ili1i1li], (lli1lIi, iiIl1l1) => {
     const lill1i = {
@@ -536,7 +542,7 @@ li11liiI['get']('/check-session', iiiIll1, (Iili1i1I, IIIIl1ii) => {
         });
       IIl1l11['json']({
         'success': !![],
-        'user': iiIl1l1[0]
+        'user': withVipStatus(iiIl1l1[0])
       });
     } else
       IiIl1i11['error'](lill1i['rCJmm'], lil1Il1I), i11lIilI['status'](500)['json']({
@@ -585,219 +591,33 @@ li11liiI['get']('/check-session', iiiIll1, (Iili1i1I, IIIIl1ii) => {
         'message': lI1ill1['SbLQP']
       });
   }
-}), li11liiI['post']('/history', iiiIll1, async (Iiiiilii, iiIiIl11) => {
-  const IliiIIl = {
-    'Nyage': function (iliiIliI, liIiIl11) {
-      return iliiIliI > liIiIl11;
-    },
-    'abcqW': '昵称长度不能超过20个字符',
-    'rYoMg': '访问令牌无效',
-    'wBYhM': function (iill11Il, l11illlI) {
-      return iill11Il === l11illlI;
-    },
-    'uWZSb': 'EAeLK',
-    'PZlRx': 'xTyaf',
-    'JBNSG': '缺少必要的视频ID',
-    'OCqZm': 'SELECT history_data FROM user_history WHERE user_id = ?',
-    'yIjnf': function (l111illI, Iil1ii1i) {
-      return l111illI !== Iil1ii1i;
-    },
-    'qKFku': 'mDCNb',
-    'nOlaT': 'maikE',
-    'WLkxb': function (IllIi1l, I1iI1i1l) {
-      return IllIi1l !== I1iI1i1l;
-    },
-    'EtKnY': function (iIll1Iii, il1ll1i1) {
-      return iIll1Iii > il1ll1i1;
-    },
-    'DWOnD': 'UPDATE user_history SET history_data = ?, updated_at = NOW() WHERE user_id = ?',
-    'YrqxG': 'INSERT INTO user_history (user_id, history_data, created_at, updated_at) VALUES (?, ?, NOW(), NOW())',
-    'jbPXz': '观看记录已保存',
-    'skvDk': function (lli, iliiil) {
-      return lli !== iliiil;
-    },
-    'iiGMi': 'dIfkR',
-    'DEizC': 'AvyBU',
-    'hzJIE': '保存观看记录失败:',
-    'sBUti': '保存观看记录失败'
-  };
+}), li11liiI['post']('/history', iiiIll1, async (req, res) => {
+  const item = req.body || {};
+  if (!item.vod_id) return res.status(400).json({ success: false, message: '缺少必要的视频ID' });
   try {
-    const ll1i111i = Iiiiilii['body'];
-    if (!ll1i111i['vod_id']) {
-      if (IliiIIl['wBYhM'](IliiIIl['uWZSb'], IliiIIl['PZlRx']))
-        liIill11['nickname'] && IliiIIl['Nyage'](llll1lIi['nickname']['length'], 20) && IiIIIll1['push'](IliiIIl['abcqW']);
-      else
-        return iiIiIl11['status'](400)['json']({
-          'success': ![],
-          'message': IliiIIl['JBNSG']
-        });
-    }
-    const [iI1iI1I1] = await IIiIIII1['promise']()['execute'](IliiIIl['OCqZm'], [Iiiiilii['user']['id']]);
-    let IlIlI1i = [];
-    if (IliiIIl['Nyage'](iI1iI1I1['length'], 0) && iI1iI1I1[0]['history_data']) {
-      if (IliiIIl['yIjnf'](IliiIIl['qKFku'], IliiIIl['nOlaT']))
-        IlIlI1i = JSON['parse'](iI1iI1I1[0]['history_data']);
-      else
-        return I11iIiI1['json']({
-          'success': ![],
-          'message': IlIl1Ii[0]
-        });
-    }
-    const l1ill1 = IlIlI1i['findIndex'](li1ll11 => li1ll11['vod_id'] === ll1i111i['vod_id']);
-    IliiIIl['WLkxb'](l1ill1, -1) && IlIlI1i['splice'](l1ill1, 1), IlIlI1i['unshift'](ll1i111i), IliiIIl['Nyage'](IlIlI1i['length'], 12) && (IlIlI1i = IlIlI1i['slice'](0, 12)), IliiIIl['EtKnY'](iI1iI1I1['length'], 0) ? await IIiIIII1['promise']()['execute'](IliiIIl['DWOnD'], [
-      JSON['stringify'](IlIlI1i),
-      Iiiiilii['user']['id']
-    ]) : await IIiIIII1['promise']()['execute'](IliiIIl['YrqxG'], [
-      Iiiiilii['user']['id'],
-      JSON['stringify'](IlIlI1i)
-    ]), iiIiIl11['json']({
-      'success': !![],
-      'message': IliiIIl['jbPXz']
-    });
-  } catch (iIllIIiI) {
-    if (IliiIIl['skvDk'](IliiIIl['iiGMi'], IliiIIl['DEizC']))
-      console['error'](IliiIIl['hzJIE'], iIllIIiI), iiIiIl11['status'](500)['json']({
-        'success': ![],
-        'message': IliiIIl['sBUti']
-      });
-    else
-      return iIl1IIl1['status'](403)['json']({
-        'success': ![],
-        'message': IliiIIl['rYoMg']
-      });
+    await mergeHistory(req.user.id, [item]);
+    res.json({ success: true, message: '观看记录已保存' });
+  } catch (e) {
+    console.error('保存观看记录失败:', e);
+    res.status(500).json({ success: false, message: '保存观看记录失败' });
   }
-}), li11liiI['post']('/history/sync', iiiIll1, async (lil11Iil, iiiI1l1I) => {
-  const lillIlii = {
-    'TLzsm': '查询用户信息失败:',
-    'MofBs': '服务器内部错误',
-    'wBezQ': function (i11lii1l, IllliliI) {
-      return i11lii1l !== IllliliI;
-    },
-    'HkiuX': 'kExnX',
-    'Zvths': 'nxRKF',
-    'UHFCy': function (illi1iI, IIiiiI1i) {
-      return illi1iI !== IIiiiI1i;
-    },
-    'hqhgB': 'aDWKA',
-    'AkGKy': 'gjUhH',
-    'Venyg': function (iilllIll, IiiIili1) {
-      return iilllIll > IiiIili1;
-    },
-    'Vxptj': function (l1li1ii1, l1IIl1ii) {
-      return l1li1ii1 !== l1IIl1ii;
-    },
-    'cWndF': 'DwKTF',
-    'XqqcG': function (l11iiIIi) {
-      return l11iiIIi();
-    },
-    'PaUzw': '历史记录格式错误',
-    'fpGzt': 'SELECT history_data FROM user_history WHERE user_id = ?',
-    'bFjin': function (IliI1, Ii1Ill11) {
-      return IliI1 > Ii1Ill11;
-    },
-    'LZDAl': function (I1iI1I11, IlIIliI1) {
-      return I1iI1I11 > IlIIliI1;
-    },
-    'heOnE': 'UPDATE user_history SET history_data = ?, updated_at = NOW() WHERE user_id = ?',
-    'VhECF': 'INSERT INTO user_history (user_id, history_data, created_at, updated_at) VALUES (?, ?, NOW(), NOW())',
-    'OIDQB': '历史记录同步成功',
-    'TyHnv': function (i1I1li1I, Illllii1) {
-      return i1I1li1I === Illllii1;
-    },
-    'QuHIJ': 'YjioH',
-    'WJawO': '同步历史记录失败:',
-    'YEiID': '同步历史记录失败'
-  };
+}), li11liiI['post']('/history/sync', iiiIll1, async (req, res) => {
+  const { history } = req.body || {};
+  if (!Array.isArray(history)) return res.status(400).json({ success: false, message: '历史记录格式错误' });
   try {
-    const {history: iillllII} = lil11Iil['body'];
-    if (!Array['isArray'](iillllII))
-      return iiiI1l1I['status'](400)['json']({
-        'success': ![],
-        'message': lillIlii['PaUzw']
-      });
-    const [ll1l1iII] = await IIiIIII1['promise']()['execute'](lillIlii['fpGzt'], [lil11Iil['user']['id']]);
-    let I1liliII = [];
-    lillIlii['bFjin'](ll1l1iII['length'], 0) && ll1l1iII[0]['history_data'] && (I1liliII = JSON['parse'](ll1l1iII[0]['history_data']));
-    const iili1lIi = [...iillllII];
-    I1liliII['forEach'](Ilil1I => {
-      const iil11ii = {
-        'bnzxV': lillIlii['TLzsm'],
-        'vAjcC': lillIlii['MofBs']
-      };
-      if (lillIlii['wBezQ'](lillIlii['HkiuX'], lillIlii['Zvths'])) {
-        const I1iliII = iillllII['find'](lliIllll => lliIllll['vod_id'] === Ilil1I['vod_id']);
-        if (!I1iliII) {
-          if (lillIlii['UHFCy'](lillIlii['hqhgB'], lillIlii['AkGKy']))
-            iili1lIi['push'](Ilil1I);
-          else
-            return lliiiIl['error'](iil11ii['bnzxV'], lIII1ii1), II1lI1i['status'](500)['json']({
-              'success': ![],
-              'message': iil11ii['vAjcC']
-            });
-        } else {
-          const llIl11iI = iili1lIi['findIndex'](II1I1Iii => II1I1Iii['vod_id'] === Ilil1I['vod_id']);
-          lillIlii['wBezQ'](llIl11iI, -1) && lillIlii['Venyg'](Ilil1I['time'], iili1lIi[llIl11iI]['time']) && (lillIlii['Vxptj'](lillIlii['cWndF'], lillIlii['cWndF']) ? ll11lliI = iIllII1I['parse'](iillIli[0]['history_data']) : iili1lIi[llIl11iI] = Ilil1I);
-        }
-      } else
-        i1111I1I = iiI1Iil['slice'](0, 12);
-    }), iili1lIi['sort']((iIIl11I1, i1l11II1) => (i1l11II1['time'] || 0) - (iIIl11I1['time'] || 0));
-    const I1i111ii = iili1lIi['slice'](0, 100);
-    lillIlii['LZDAl'](ll1l1iII['length'], 0) ? await IIiIIII1['promise']()['execute'](lillIlii['heOnE'], [
-      JSON['stringify'](I1i111ii),
-      lil11Iil['user']['id']
-    ]) : await IIiIIII1['promise']()['execute'](lillIlii['VhECF'], [
-      lil11Iil['user']['id'],
-      JSON['stringify'](I1i111ii)
-    ]), iiiI1l1I['json']({
-      'success': !![],
-      'message': lillIlii['OIDQB'],
-      'data': I1i111ii
-    });
-  } catch (llIilll1) {
-    if (lillIlii['TyHnv'](lillIlii['QuHIJ'], lillIlii['QuHIJ']))
-      console['error'](lillIlii['WJawO'], llIilll1), iiiI1l1I['status'](500)['json']({
-        'success': ![],
-        'message': lillIlii['YEiID']
-      });
-    else
-      return IiiiIi1l['user'] = lIIi11Ii, lillIlii['XqqcG'](IIlIiiIl);
+    res.json({ success: true, message: '历史记录同步成功', data: await mergeHistory(req.user.id, history) });
+  } catch (e) {
+    console.error('同步历史记录失败:', e);
+    res.status(500).json({ success: false, message: '同步历史记录失败' });
   }
-}), li11liiI['put']('/history', iiiIll1, async (Ili1llIi, IliI111I) => {
-  const Ii1Il1Ii = {
-    'wDUPk': function (IIllI1I, i11liIII) {
-      return IIllI1I !== i11liIII;
-    },
-    'NMWXQ': 'MSmoM',
-    'DRBLq': '历史记录格式错误',
-    'tBtgU': 'UPDATE user_history SET history_data = ?, updated_at = NOW() WHERE user_id = ?',
-    'jGgEg': '历史记录已更新',
-    'xnORT': '更新历史记录失败:',
-    'KFZWp': '更新历史记录失败'
-  };
+}), li11liiI['put']('/history', iiiIll1, async (req, res) => {
+  const { history } = req.body || {};
+  if (!Array.isArray(history)) return res.status(400).json({ success: false, message: '历史记录格式错误' });
   try {
-    if (Ii1Il1Ii['wDUPk'](Ii1Il1Ii['NMWXQ'], Ii1Il1Ii['NMWXQ']))
-      IIlillII[il11lIII] = Iii1Iil;
-    else {
-      const {history: Ill11Ili} = Ili1llIi['body'];
-      if (!Array['isArray'](Ill11Ili))
-        return IliI111I['status'](400)['json']({
-          'success': ![],
-          'message': Ii1Il1Ii['DRBLq']
-        });
-      await IIiIIII1['promise']()['execute'](Ii1Il1Ii['tBtgU'], [
-        JSON['stringify'](Ill11Ili),
-        Ili1llIi['user']['id']
-      ]), IliI111I['json']({
-        'success': !![],
-        'message': Ii1Il1Ii['jGgEg'],
-        'data': Ill11Ili
-      });
-    }
-  } catch (iIi11ii) {
-    console['error'](Ii1Il1Ii['xnORT'], iIi11ii), IliI111I['status'](500)['json']({
-      'success': ![],
-      'message': Ii1Il1Ii['KFZWp']
-    });
+    res.json({ success: true, message: '历史记录已更新', data: await replaceHistory(req.user.id, history) });
+  } catch (e) {
+    console.error('更新历史记录失败:', e);
+    res.status(500).json({ success: false, message: '更新历史记录失败' });
   }
 }), li11liiI['get']('/user-status', iiiIll1, async (l11iIIli, IIlIiIi) => {
   const IilIII = {

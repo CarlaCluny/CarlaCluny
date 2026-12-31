@@ -1,5 +1,6 @@
 import { reactive, computed } from 'vue'
 import { authApi } from '../api'
+import { syncHistory } from '../utils/historySync'
 
 const state = reactive({
   token: localStorage.getItem('userToken') || '',
@@ -26,7 +27,23 @@ async function login(username, password) {
   setToken(data.token)
   state.user = data.user || null
   state.authOpen = false
+  // 登录接口不带会员状态，补拉一次资料；记录同步失败不影响登录
+  await fetchProfile()
+  syncCloudHistory()
   return data
+}
+
+/** 已登录时把观看记录同步到云端，返回是否成功 */
+async function syncCloudHistory() {
+  if (!state.token) return false
+  if (!state.user) await fetchProfile()
+  if (!state.user?.id) return false
+  try {
+    await syncHistory(state.user.id)
+    return true
+  } catch (e) {
+    return false
+  }
 }
 
 async function register({ username, nickname, password }) {
@@ -81,6 +98,7 @@ export function useUser() {
     login,
     register,
     fetchProfile,
+    syncCloudHistory,
     redeem,
     logout,
     openAuth,

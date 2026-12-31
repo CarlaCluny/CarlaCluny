@@ -33,10 +33,17 @@ async function loadPage(p = 1) {
   loading.value = true
   try {
     const res = await fetchList({ apiUrl: mainApi.value, type: activeType.value, page: p })
+    if (!res.success) throw new Error(res.message)
     const rows = Array.isArray(res.data) ? res.data : []
+    // 采集源没给总页数时，翻到空页说明上一页就是最后一页，留在原地
+    if (!rows.length && p > 1 && list.value.length) {
+      totalPage.value = page.value
+      toast.info('已经是最后一页了')
+      return
+    }
     list.value = rows
     page.value = p
-    const pc = Number(res.pagecount || res.pageCount || 0)
+    const pc = Number(res.pagecount || 0)
     const tt = Number(res.total || 0)
     total.value = tt
     if (pc) {
@@ -48,7 +55,8 @@ async function loadPage(p = 1) {
     }
     window.scrollTo({ top: 0, behavior: 'smooth' })
   } catch (e) {
-    list.value = []
+    // 翻页失败就停在当前页，首次加载失败才清空
+    if (p === 1) list.value = []
     toast.error('加载失败，请稍后再试')
   } finally {
     loading.value = false

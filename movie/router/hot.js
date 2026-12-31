@@ -73,7 +73,9 @@ router.post("/hot", async (req, res) => {
       const vodId = v.vod_id !== undefined ? v.vod_id : v.id;
       return sanitizeVod({ ...v, id: vodId, vod_id: vodId });
     });
-    res.json({ success: true, data });
+    // 总页数、总数原样带给前端做翻页；采集源没给时为 0，由前端兜底
+    const { total, pagecount } = r.data || {};
+    res.json({ success: true, data, total: Number(total) || 0, pagecount: Number(pagecount) || 0 });
   } catch (e) {
     res.json({ success: false, message: "获取热门数据失败" });
   }

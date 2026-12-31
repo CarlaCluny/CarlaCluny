@@ -189,6 +189,13 @@ onUnmounted(() => window.removeEventListener('scroll', onScroll))
   width: auto;
   object-fit: contain;
 }
+/* Logo 图片多是深色字，夜间垫一层浅色底才看得清 */
+html[data-theme="dark"] .brand-logo {
+  height: 30px;
+  padding: 3px 7px;
+  border-radius: 8px;
+  background: #fff;
+}
 
 .nav {
   display: flex;

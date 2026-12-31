@@ -2,85 +2,50 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useUser } from '../stores/user'
-import { authApi, encodeApiUrl, decodeApiUrl } from '../api'
-import { readHistory, removeHistory, clearHistory, timeAgo } from '../utils/data'
+import { authApi, encodeApiUrl } from '../api'
+import { readHistory, writeHistory, removeHistory, clearHistory, timeAgo } from '../utils/data'
+import { normalizeHistory, toCloud } from '../utils/historySync'
 import { toast } from '../utils/toast'
 
 const router = useRouter()
-const { isLoggedIn, fetchProfile } = useUser()
+const { isLoggedIn, syncCloudHistory } = useUser()
 
 const list = ref([])
 const loading = ref(true)
 
 const count = computed(() => list.value.length)
 
-function normalize(items) {
-  if (!Array.isArray(items)) return []
-  return items
-    .filter((it) => it && (it.vod_id || it.id))
-    .map((it) => ({
-      vod_id: it.vod_id || it.id,
-      vod_name: it.vod_name || it.name || '未命名',
-      vod_pic: it.vod_pic || it.pic || '',
-      api: it.api || decodeApiUrl(it.apiCode) || '',
-      lastEpisode: it.lastEpisode || (it.episodeIndex !== undefined ? `第${Number(it.episodeIndex) + 1}集` : ''),
-      lineIndex: it.lineIndex || 0,
-      episodeIndex: it.episodeIndex || 0,
-      updatedAt: it.updatedAt || 0
-    }))
-}
-
 async function loadAll() {
   loading.value = true
-  let local = normalize(readHistory())
-  if (isLoggedIn.value) {
-    try {
-      await fetchProfile()
-      const res = await authApi.getHistory()
-      const server = normalize(res.data?.data || [])
-      if (server.length) {
-        const map = new Map()
-        ;[...server, ...local].forEach((it) => {
-          const key = String(it.vod_id)
-          const old = map.get(key)
-          if (!old || (it.updatedAt || 0) > (old.updatedAt || 0)) map.set(key, it)
-        })
-        local = [...map.values()].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
-        localStorage.setItem('watchHistory', JSON.stringify(local))
-      }
-    } catch (e) {
-      /* 云端同步失败用本地 */
-    }
-  }
-  list.value = local
+  if (isLoggedIn.value) await syncCloudHistory()
+  list.value = writeHistory(normalizeHistory(readHistory()))
   loading.value = false
 }
 
-async function removeOne(item) {
-  const next = removeHistory(item.vod_id)
-  list.value = normalize(next)
-  if (isLoggedIn.value) {
-    try {
-      await authApi.putHistory(list.value)
-    } catch (e) {
-      /* ignore */
-    }
+/** 把删除后的列表写回云端；没登录时只改本地 */
+async function pushRemoval(doneText) {
+  if (!isLoggedIn.value) return toast.success(doneText)
+  try {
+    const res = await authApi.putHistory(toCloud(list.value))
+    if (!res.data?.success) throw new Error()
+    toast.success(doneText)
+  } catch (e) {
+    toast.warn('本机已删除，云端没删成功，下次同步可能会恢复')
   }
-  toast.success('已删除这条记录')
 }
 
-async function clearAll() {
+async function removeOne(item) {
+  // 先拿到云端最新列表再删，免得覆盖掉别的设备刚看的记录
+  if (isLoggedIn.value) await syncCloudHistory()
+  list.value = normalizeHistory(removeHistory(item))
+  return pushRemoval('已删除这条记录')
+}
+
+function clearAll() {
   if (!list.value.length) return
   clearHistory()
   list.value = []
-  if (isLoggedIn.value) {
-    try {
-      await authApi.putHistory([])
-    } catch (e) {
-      /* ignore */
-    }
-  }
-  toast.success('观看记录已清空')
+  return pushRemoval('观看记录已清空')
 }
 
 function resume(item) {
@@ -138,7 +103,7 @@ onMounted(loadAll)
     </div>
 
     <div v-else class="rows">
-      <article v-for="item in list" :key="item.vod_id" class="row" @click="resume(item)">
+      <article v-for="item in list" :key="item.vod_id + '|' + item.api" class="row" @click="resume(item)">
         <div class="row-poster">
           <img v-if="item.vod_pic" :src="item.vod_pic" :alt="item.vod_name" loading="lazy" />
         </div>

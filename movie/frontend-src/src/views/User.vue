@@ -1,14 +1,14 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import VodCard from '../components/VodCard.vue'
 import { useUser } from '../stores/user'
 import { useSite } from '../stores/site'
-import { readHistory } from '../utils/data'
+import { readHistory, sameVod } from '../utils/data'
 import { toast } from '../utils/toast'
 
 const router = useRouter()
-const { isLoggedIn, isVip, vipExpire, userState, openAuth, logout, fetchProfile } = useUser()
+const { isLoggedIn, isVip, vipExpire, userState, openAuth, logout, fetchProfile, syncCloudHistory } = useUser()
 const { vipEnabled } = useSite()
 
 const favorites = ref([])
@@ -28,7 +28,7 @@ function loadLocal() {
 }
 
 function removeFav(item) {
-  favorites.value = favorites.value.filter((f) => String(f.vod_id) !== String(item.vod_id))
+  favorites.value = favorites.value.filter((f) => !sameVod(f, item))
   localStorage.setItem('anime-favorites', JSON.stringify(favorites.value))
   toast.success('已取消收藏')
 }
@@ -42,7 +42,15 @@ function doLogout() {
 onMounted(async () => {
   loadLocal()
   if (isLoggedIn.value) await fetchProfile()
+  await refreshHistory()
 })
+
+/** 登录后观看记录会和云端合并，同步完再更新数量 */
+async function refreshHistory() {
+  if (isLoggedIn.value && (await syncCloudHistory())) loadLocal()
+}
+
+watch(isLoggedIn, refreshHistory)
 </script>
 
 <template>
@@ -147,7 +155,7 @@ onMounted(async () => {
         <span class="muted">{{ favorites.length }} 部</span>
       </div>
       <div v-if="favorites.length" class="grid">
-        <div v-for="f in favorites" :key="f.vod_id" class="fav-item">
+        <div v-for="f in favorites" :key="f.vod_id + '|' + f.api" class="fav-item">
           <VodCard :vod="{ vod_id: f.vod_id, vod_name: f.vod_name, vod_pic: f.vod_pic }" :api="f.api" />
           <button class="unfav" @click="removeFav(f)">取消收藏</button>
         </div>

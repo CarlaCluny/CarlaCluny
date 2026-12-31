@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import VodCard from '../components/VodCard.vue'
 import { useSite } from '../stores/site'
 import { fetchDetail, fetchList, encodeApiUrl, decodeApiUrl } from '../api'
-import { parsePlayUrl, cleanText, typeOf, yearOf, areaOf, remarkBadge } from '../utils/data'
+import { parsePlayUrl, cleanText, typeOf, yearOf, areaOf, remarkBadge, sameVod } from '../utils/data'
 import { toast } from '../utils/toast'
 
 const route = useRoute()
@@ -15,6 +15,7 @@ const vod = ref(null)
 const loading = ref(true)
 const failed = ref(false)
 const activeSource = ref('')
+const switching = ref('')
 const activeLine = ref(0)
 const showAllDesc = ref(false)
 const related = ref([])
@@ -32,9 +33,8 @@ const vodId = computed(() => route.params.id)
 const lines = computed(() => parsePlayUrl(vod.value?.vod_play_url))
 const currentEpisodes = computed(() => lines.value[activeLine.value]?.episodes || [])
 
-const isFav = computed(() =>
-  favorites.value.some((f) => String(f.vod_id) === String(vodId.value))
-)
+const currentKey = computed(() => ({ vod_id: vodId.value, api: activeSource.value }))
+const isFav = computed(() => favorites.value.some((f) => sameVod(f, currentKey.value)))
 
 const metaTags = computed(() => {
   if (!vod.value) return []
@@ -66,43 +66,63 @@ function sourceList() {
   return list
 }
 
+let loadSeq = 0
+
 async function loadDetail() {
+  const seq = ++loadSeq
   loading.value = true
   failed.value = false
   vod.value = null
+  related.value = []
   try {
     const res = await fetchDetail({ apiUrl: activeSource.value, ids: vodId.value })
+    if (seq !== loadSeq) return
     if (res.success && res.data) {
       vod.value = res.data
-      loadRelated(res.data)
+      loadRelated(res.data, seq)
     } else {
       failed.value = true
       if (res.message) toast.error(res.message)
     }
   } catch (e) {
+    if (seq !== loadSeq) return
     failed.value = true
     toast.error('详情加载失败，请稍后再试')
   } finally {
-    loading.value = false
+    if (seq === loadSeq) loading.value = false
   }
 }
 
-async function loadRelated(data) {
+async function loadRelated(data, seq) {
   try {
     const res = await fetchList({ apiUrl: activeSource.value, type: data.type_id, page: 1 })
+    if (seq !== loadSeq) return
     const rows = Array.isArray(res.data) ? res.data : []
     related.value = rows.filter((v) => String(v.vod_id) !== String(data.vod_id)).slice(0, 6)
   } catch (e) {
-    related.value = []
+    /* 相关推荐失败静默 */
   }
 }
 
-function switchSource(src) {
-  if (src.api === activeSource.value) return
-  activeSource.value = src.api
-  activeLine.value = 0
-  router.replace({ name: 'detail', params: { id: vodId.value }, query: { api: encodeApiUrl(src.api) } })
-  loadDetail()
+const plainName = (s) => cleanText(s).replace(/\s+/g, '').toLowerCase()
+
+/** 各采集源的影片 ID 互不相干，换源要按片名去新源里找到对应的那部 */
+async function switchSource(src) {
+  if (src.api === activeSource.value || switching.value) return
+  const name = vod.value?.vod_name || ''
+  switching.value = src.api
+  try {
+    const res = await fetchList({ apiUrl: src.api, keyword: name })
+    if (route.name !== 'detail') return
+    const rows = Array.isArray(res.data) ? res.data : []
+    const hit = rows.find((v) => plainName(v.vod_name) === plainName(name))
+    if (!hit) return toast.warn(`「${src.name}」里没有找到这部`)
+    router.replace({ name: 'detail', params: { id: hit.vod_id }, query: { api: encodeApiUrl(src.api) } })
+  } catch (e) {
+    toast.error('换源失败，请稍后再试')
+  } finally {
+    switching.value = ''
+  }
 }
 
 function play(epIndex = 0) {
@@ -126,7 +146,7 @@ function toggleFav() {
     api: activeSource.value
   }
   if (isFav.value) {
-    favorites.value = favorites.value.filter((f) => String(f.vod_id) !== String(vodId.value))
+    favorites.value = favorites.value.filter((f) => !sameVod(f, currentKey.value))
     toast.success('已取消收藏')
   } else {
     favorites.value = [item, ...favorites.value].slice(0, 100)
@@ -149,16 +169,20 @@ function share() {
 
 onMounted(async () => {
   await load().catch(() => {})
-  const sl = sourceList()
-  activeSource.value = sl[0]?.api || ''
-  loadDetail()
+  openFromRoute()
 })
 
+/** 以链接里的采集源为准，没带才用第一个源 */
+function openFromRoute() {
+  activeSource.value = decodeApiUrl(route.query.api) || sourceList()[0]?.api || ''
+  activeLine.value = 0
+  loadDetail()
+}
+
 watch(
-  () => route.params.id,
+  () => [route.name, route.params.id, decodeApiUrl(route.query.api)].join('|'),
   () => {
-    activeLine.value = 0
-    if (activeSource.value) loadDetail()
+    if (route.name === 'detail') openFromRoute()
   }
 )
 </script>
@@ -271,9 +295,10 @@ watch(
               :key="s.api"
               class="source-tab"
               :class="{ on: s.api === activeSource }"
+              :disabled="!!switching"
               @click="switchSource(s)"
             >
-              {{ s.name }}
+              {{ switching === s.api ? '查找中…' : s.name }}
             </button>
           </div>
 

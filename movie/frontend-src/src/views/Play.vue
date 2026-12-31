@@ -3,12 +3,14 @@ import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { fetchDetail, encodeApiUrl, decodeApiUrl, resolvePlayUrl } from '../api'
 import { useSite } from '../stores/site'
+import { useUser } from '../stores/user'
 import { parsePlayUrl, saveHistory, cleanText } from '../utils/data'
 import { toast } from '../utils/toast'
 
 const route = useRoute()
 const router = useRouter()
 const { load: loadSite, sources, mainApi } = useSite()
+const { syncCloudHistory } = useUser()
 
 const vod = ref(null)
 const loading = ref(true)
@@ -185,10 +187,11 @@ async function setupPlayer() {
   useIframe(url)
 }
 
-async function loadDetail() {
+async function loadDetail(isCurrent) {
   loading.value = true
   try {
     const res = await fetchDetail({ apiUrl: apiUrl.value, ids: route.params.id })
+    if (!isCurrent()) return
     if (res.success && res.data) {
       vod.value = res.data
       if (lineIndex.value >= parsePlayUrl(res.data.vod_play_url).length) lineIndex.value = 0
@@ -199,9 +202,9 @@ async function loadDetail() {
       fail('详情取不到，无法播放')
     }
   } catch (e) {
-    fail('网络异常，稍后再试')
+    if (isCurrent()) fail('网络异常，稍后再试')
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 
@@ -216,6 +219,7 @@ function remember() {
     episodeIndex: epIndex.value,
     lastEpisode: currentEp.value?.name || ''
   })
+  syncCloudHistory()
 }
 
 function playEpisode(index) {
@@ -242,24 +246,49 @@ function goDetail() {
   router.push({ name: 'detail', params: { id: route.params.id }, query: { api: encodeApiUrl(apiUrl.value) } })
 }
 
-onMounted(async () => {
+let openSeq = 0
+let openedId = ''
+
+async function openFromRoute() {
+  const seq = ++openSeq
+  openedId = String(route.params.id)
+  apiUrl.value = decodeApiUrl(route.query.api)
+  lineIndex.value = Number(route.query.line) || 0
+  epIndex.value = Number(route.query.ep) || 0
   if (!apiUrl.value) {
     await loadSite().catch(() => {})
+    if (seq !== openSeq) return
     apiUrl.value = sources.value[0]?.api || mainApi.value || ''
   }
-  await loadDetail()
-  if (vod.value) {
+  await loadDetail(() => seq === openSeq)
+  if (seq === openSeq && vod.value) {
     setupPlayer()
     remember()
   }
-})
+}
 
+onMounted(openFromRoute)
 onUnmounted(cleanup)
+
+// 停留在播放页时换成另一部的链接，要整部重新加载
+watch(
+  () => [route.name, route.params.id, decodeApiUrl(route.query.api)].join('|'),
+  () => {
+    if (route.name !== 'play') return
+    // 切集时链接会补上采集源，片子没变就不重载
+    const api = decodeApiUrl(route.query.api)
+    if (String(route.params.id) === openedId && (!api || api === apiUrl.value)) return
+    cleanup()
+    vod.value = null
+    playerMode.value = 'loading'
+    openFromRoute()
+  }
+)
 
 watch(
   () => route.query.ep,
   (v) => {
-    if (v !== undefined && Number(v) !== epIndex.value) {
+    if (route.name === 'play' && vod.value && v !== undefined && Number(v) !== epIndex.value) {
       epIndex.value = Number(v) || 0
       setupPlayer()
     }

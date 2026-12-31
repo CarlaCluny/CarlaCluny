@@ -13,6 +13,7 @@ export function toast(message, type = 'info', duration = 2400) {
   }, duration)
 }
 
+toast.info = (m) => toast(m, 'info')
 toast.success = (m) => toast(m, 'success')
 toast.error = (m) => toast(m, 'error')
 toast.warn = (m) => toast(m, 'warn')

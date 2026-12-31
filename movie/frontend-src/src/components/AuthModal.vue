@@ -38,8 +38,13 @@ async function submit() {
       toast.success('登录成功')
     } else {
       await register({ username: u, nickname: nickname.value.trim() || u, password: password.value })
-      toast.success('注册成功，请登录')
-      mode.value = 'login'
+      try {
+        await login(u, password.value)
+        toast.success('注册成功，已自动登录')
+      } catch (e) {
+        mode.value = 'login'
+        toast.warn('注册成功，请再登录一次')
+      }
       password.value = ''
     }
   } catch (e) {

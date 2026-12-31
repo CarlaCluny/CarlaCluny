@@ -46,7 +46,10 @@ export function parseHotDb(raw) {
   return { apiUrl, categories }
 }
 
-/** 搜索源：每行 名称,接口地址,排除ID(|分隔),启用,试看,播放器类型,解析接口(|||分隔) */
+/**
+ * 采集源：每行 名称,接口地址,排除ID(|分隔),会员才能看,允许试看,内置播放器,弹幕接口,解析接口(|||分隔)
+ * 列的含义以后台「采集源」编辑页为准。会员限制由后端执行，这里只负责展示。
+ */
 export function parseSearchApi(raw) {
   if (!raw) return []
   return String(raw)
@@ -55,19 +58,23 @@ export function parseSearchApi(raw) {
     .filter(Boolean)
     .map((line) => {
       const cols = line.split(',').map((s) => (s || '').trim())
+      const parserFrom = !cols[6] || cols[6].includes('://') ? 7 : 6
       return {
         name: cols[0] || '资源',
         api: cols[1] || '',
         excludeIds: (cols[2] || '').split('|').filter(Boolean),
-        enable: (cols[3] || 'yes') !== 'no',
+        vipOnly: (cols[3] || 'yes') !== 'no',
         playerType: (cols[5] || 'yes') !== 'no',
-        jsonConfig: (cols[6] || '')
+        // 每个解析可以写成「接口名称,接口链接」或只写链接
+        jsonConfig: cols
+          .slice(parserFrom)
+          .join(',')
           .split('|||')
-          .map((s) => s.trim())
+          .map((s) => s.slice(s.indexOf(',') + 1).trim())
           .filter(Boolean)
       }
     })
-    .filter((s) => s.api && s.enable)
+    .filter((s) => s.api)
 }
 
 /** 播放地址：线路之间 $$$，集之间 #，集名与地址用最后一个 $ 分隔 */

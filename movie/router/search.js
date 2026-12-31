@@ -11,6 +11,7 @@
 const express = require('express');
 const { safeRequest } = require('../utils/urlGuard');
 const { sanitizeVod } = require('../utils/sanitize');
+const { isVipSource, canWatchVip, lockVod } = require('../utils/vip');
 
 const router = express.Router();
 
@@ -72,7 +73,8 @@ router.post('/search', async (req, res) => {
       '&pg=' +
       encodeURIComponent(page);
     const response = await safeRequest(url, { timeout: 12000 });
-    const list = toList(response.data);
+    const vipOnly = await isVipSource(base);
+    const list = toList(response.data).map((v) => (vipOnly ? lockVod(v) : v));
     res.json({
       success: list.length > 0,
       message: list.length > 0 ? '搜索成功' : '啊欧，没有找到相关数据',
@@ -102,7 +104,8 @@ router.post('/detail', async (req, res) => {
     if (!list.length) {
       return res.json({ success: false, message: '啊欧，没有找到相关的数据', data: [] });
     }
-    res.json({ success: true, data: sanitizeVod(list[0]) });
+    const locked = (await isVipSource(base)) && !(await canWatchVip(req));
+    res.json({ success: true, data: sanitizeVod(locked ? lockVod(list[0], true) : list[0]) });
   } catch (err) {
     console.error('[search] 获取详情失败:', err.message);
     res.json({
@@ -147,7 +150,9 @@ router.post('/danmaku', async (req, res) => {
       timeout: 12000,
       headers: { 'User-Agent': DANMAKU_UA },
     });
-    res.json(response.data || { danmuku: [] });
+    // 只回弹幕字段，否则能借这个接口原样读到会员源的播放地址
+    const list = response.data && response.data.danmuku;
+    res.json({ danmuku: Array.isArray(list) ? list : [] });
   } catch (err) {
     console.error('[search] 弹幕获取失败:', err.message);
     res.json({ danmuku: [] });

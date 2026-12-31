@@ -72,8 +72,9 @@ export async function fetchList({ apiUrl, type, page = 1, keyword = '' }) {
   return res.data || { success: false, data: [] }
 }
 
+/* 带上登录态：会员专享的源只把播放地址发给有效会员 */
 export async function fetchDetail({ apiUrl, ids }) {
-  const res = await http.post('/api/detail', { api: apiUrl, ids }, { timeout: 15000 })
+  const res = await http.post('/api/detail', { api: apiUrl, ids }, { timeout: 15000, headers: authHeader() })
   return res.data || { success: false, data: null }
 }
 

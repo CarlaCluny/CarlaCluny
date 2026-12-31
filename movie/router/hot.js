@@ -8,6 +8,7 @@ const router = express.Router();
 const { db } = require("../db/index");
 const { safeRequest } = require("../utils/urlGuard");
 const { sanitizeVod } = require("../utils/sanitize");
+const { isVipSource, lockVod } = require("../utils/vip");
 const { JWT_SECRET: ADMIN_JWT_SECRET } = require("../middleware/adminAuth");
 
 // 敏感字段：仅后台（持有效管理员 JWT）才下发原文，匿名访客一律剥离。
@@ -70,9 +71,10 @@ router.post("/hot", async (req, res) => {
     const r = await safeRequest(url, { timeout: 10000 });
     const list = Array.isArray(r.data && r.data.list) ? r.data.list : [];
     if (!list.length && r.data && r.data.msg) console.error('[hot] 采集源没有返回数据:', r.data.msg);
+    const vipOnly = await isVipSource(api_url);
     const data = list.map((v) => {
       const vodId = v.vod_id !== undefined ? v.vod_id : v.id;
-      return sanitizeVod({ ...v, id: vodId, vod_id: vodId });
+      return sanitizeVod({ ...(vipOnly ? lockVod(v) : v), id: vodId, vod_id: vodId });
     });
     // 总页数、总数原样带给前端做翻页；采集源没给时为 0，由前端兜底
     const { total, pagecount } = r.data || {};

@@ -3,6 +3,7 @@ import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import VodCard from '../components/VodCard.vue'
 import { useSite } from '../stores/site'
+import { useUser } from '../stores/user'
 import { fetchDetail, fetchList, encodeApiUrl, decodeApiUrl } from '../api'
 import { parsePlayUrl, cleanText, typeOf, yearOf, areaOf, remarkBadge, sameVod } from '../utils/data'
 import { toast } from '../utils/toast'
@@ -10,6 +11,7 @@ import { toast } from '../utils/toast'
 const route = useRoute()
 const router = useRouter()
 const { load, sources, mainApi } = useSite()
+const { isLoggedIn, isVip, openAuth } = useUser()
 
 const vod = ref(null)
 const loading = ref(true)
@@ -46,6 +48,14 @@ const metaTags = computed(() => {
     remarkBadge(vod.value)
   ].filter(Boolean)
 })
+
+/** 会员专享且当前账号不能看 */
+const locked = computed(() => !!vod.value?.vip_locked)
+
+function unlock() {
+  if (isLoggedIn.value) router.push('/vip')
+  else openAuth('login')
+}
 
 const synopsis = computed(() => cleanText(vod.value?.vod_content || vod.value?.vod_blurb || ''))
 
@@ -126,6 +136,7 @@ async function switchSource(src) {
 }
 
 function play(epIndex = 0) {
+  if (locked.value) return unlock()
   if (!lines.value.length) return toast.warn('这部还没有可播放的剧集')
   router.push({
     name: 'play',
@@ -185,6 +196,11 @@ watch(
     if (route.name === 'detail') openFromRoute()
   }
 )
+
+// 登录会员账号后重新取一次，拿到播放地址
+watch(isVip, () => {
+  if (route.name === 'detail' && locked.value) loadDetail()
+})
 </script>
 
 <template>
@@ -251,7 +267,7 @@ watch(
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
                   <path d="M8 5.5v13l11-6.5-11-6.5Z" />
                 </svg>
-                立即播放
+                {{ locked ? '开通会员观看' : '立即播放' }}
               </button>
               <button class="btn btn-ghost" @click="toggleFav">
                 <svg viewBox="0 0 24 24" width="16" height="16" :fill="isFav ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="1.8">
@@ -289,6 +305,14 @@ watch(
             </div>
           </div>
 
+          <div v-if="locked" class="vip-lock">
+            <div>
+              <strong>会员专享</strong>
+              <span>{{ isLoggedIn ? '开通会员后可观看全部选集' : '登录会员账号后可观看全部选集' }}</span>
+            </div>
+            <button class="btn btn-primary btn-sm" @click="unlock">{{ isLoggedIn ? '开通会员' : '登录' }}</button>
+          </div>
+
           <div v-if="sourceList().length > 1" class="source-tabs">
             <button
               v-for="s in sourceList()"
@@ -319,8 +343,13 @@ watch(
               v-for="(ep, i) in currentEpisodes"
               :key="ep.name + i"
               class="ep"
+              :class="{ locked }"
               @click="play(i)"
             >
+              <svg v-if="locked" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2">
+                <rect x="5" y="11" width="14" height="9" rx="2" />
+                <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+              </svg>
               {{ ep.name }}
             </button>
           </div>
@@ -592,6 +621,29 @@ watch(
   text-overflow: ellipsis;
   white-space: nowrap;
   transition: all 0.16s;
+}
+.ep.locked {
+  color: var(--ink-3);
+}
+.ep.locked svg {
+  vertical-align: -1px;
+}
+.vip-lock {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--brand-soft);
+  color: var(--brand-ink);
+  font-size: 13px;
+}
+.vip-lock strong {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 14.5px;
 }
 .ep:hover {
   color: #2a1c00;

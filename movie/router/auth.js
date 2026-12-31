@@ -1,9 +1,9 @@
 const IIlI1llI = require('express'), li11liiI = IIlI1llI['Router'](), {db: IIiIIII1} = require('../db/index'), II1IiI11 = require('bcryptjs'), l1liI111 = require('jsonwebtoken'), {createCaptcha: l1iIl1II} = require('../utils/captcha'), iIliilI1 = require('../utils/secrets')['USER_JWT_SECRET'], llIiIiI1 = process['env']['USER_JWT_EXPIRES_IN'] || '7d';
 const { mergeHistory, replaceHistory } = require('../utils/history');
+const { isActiveVip } = require('../utils/vip');
 /** 会员已过期的按非会员返回，口径与 /user-status 一致 */
 function withVipStatus(user) {
-  const expired = user.vip_expire_time && new Date(user.vip_expire_time) < new Date();
-  return { ...user, is_vip: Number(user.is_vip) === 1 && !expired ? 1 : 0 };
+  return { ...user, is_vip: isActiveVip(user) ? 1 : 0 };
 }
 li11liiI['get']('/captcha', (Illil1I, I1ililIi) => {
   const i1IiII = {

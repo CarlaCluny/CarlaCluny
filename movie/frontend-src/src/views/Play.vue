@@ -10,14 +10,14 @@ import { toast } from '../utils/toast'
 const route = useRoute()
 const router = useRouter()
 const { load: loadSite, sources, mainApi } = useSite()
-const { syncCloudHistory } = useUser()
+const { isLoggedIn, isVip, openAuth, syncCloudHistory } = useUser()
 
 const vod = ref(null)
 const loading = ref(true)
 const apiUrl = ref(decodeApiUrl(route.query.api))
 const lineIndex = ref(Number(route.query.line) || 0)
 const epIndex = ref(Number(route.query.ep) || 0)
-const playerMode = ref('loading') // hls | native | iframe | fail
+const playerMode = ref('loading') // hls | native | iframe | fail | locked
 const failMsg = ref('')
 const iframeWarn = ref(false)
 const videoRef = ref(null)
@@ -165,6 +165,10 @@ function useIframe(url) {
 
 async function setupPlayer() {
   cleanup()
+  if (vod.value?.vip_locked) {
+    playerMode.value = 'locked'
+    return
+  }
   playerMode.value = 'loading'
   const url = currentUrl.value
   if (!url) return fail('这一集没有播放地址')
@@ -209,7 +213,7 @@ async function loadDetail(isCurrent) {
 }
 
 function remember() {
-  if (!vod.value) return
+  if (!vod.value || vod.value.vip_locked) return
   saveHistory({
     vod_id: vod.value.vod_id || route.params.id,
     vod_name: vod.value.vod_name,
@@ -266,6 +270,16 @@ async function openFromRoute() {
     remember()
   }
 }
+
+function unlock() {
+  if (isLoggedIn.value) router.push('/vip')
+  else openAuth('login')
+}
+
+// 登录会员账号后重新取播放地址
+watch(isVip, () => {
+  if (route.name === 'play' && vod.value?.vip_locked) openFromRoute()
+})
 
 onMounted(openFromRoute)
 onUnmounted(cleanup)
@@ -336,6 +350,18 @@ watch(
         >
           画面出不来？点这里用新窗口播放
         </a>
+
+        <div v-if="playerMode === 'locked'" class="player-fail">
+          <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.6">
+            <rect x="5" y="11" width="14" height="9" rx="2" />
+            <path d="M8 11V8a4 4 0 0 1 8 0v3" stroke-linecap="round" />
+          </svg>
+          <p>{{ isLoggedIn ? '本片为会员专享，开通会员后即可观看' : '本片为会员专享，请登录会员账号观看' }}</p>
+          <div class="fail-actions">
+            <button v-if="!isLoggedIn" class="btn btn-primary btn-sm" @click="unlock">登录</button>
+            <button class="btn btn-sm" :class="isLoggedIn ? 'btn-primary' : 'btn-line'" @click="router.push('/vip')">开通会员</button>
+          </div>
+        </div>
 
         <div v-if="playerMode === 'fail'" class="player-fail">
           <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.6">

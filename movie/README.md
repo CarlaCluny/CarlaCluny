@@ -157,11 +157,18 @@ node app.js
 **会员专享**：预填的源设为只有会员能播放，不开放试看。非会员能看到影片和选集，但后端不会把播放地址发给他们。
 给用户开会员：后台生成卡密让用户兑换，或在用户管理里直接设置。想让某个源免费，把它的「是否会员才能观看」关掉即可。
 
+**解析接口**：预填了 `https://api.xnuw.cloud/?url=`，用来把网页播放链接换成视频直链，按次计费。
+1. 在解析平台控制台创建 API Key，写进服务器 `.env`：`PARSE_API_KEY=你的KEY`，重启 Node。
+2. 建议在平台上给这个 Key 绑定服务器 IP，泄露了别人也用不了。
+3. **不要把 KEY 填进后台**，采集源配置所有访客都能看到（后台会拒绝保存）。
+
+m3u8 / mp4 直链直接播放，不消耗次数。解析失败的原因看后端日志里的 `[parse]`：402 是次数用完，403 是 Key 无效或 IP 不在白名单。
+
 已经上线的站，执行下面这句会**删掉现有的全部采集源和解析接口**，只留预填的这一个并设为会员专享（先备份数据库）：
 
 ```sql
 UPDATE web_info SET
-  search_api     = '默认源,https://cms.xnuw.cloud/api.php/provide/vod/,,yes,no,yes',
+  search_api     = '默认源,https://cms.xnuw.cloud/api.php/provide/vod/,,yes,no,yes,,默认解析,https://api.xnuw.cloud/?url=',
   hot_db         = 'https://cms.xnuw.cloud/api.php/provide/vod/',
   short          = '',
   short_search   = '',

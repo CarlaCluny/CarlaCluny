@@ -80,7 +80,7 @@ export async function fetchDetail({ apiUrl, ids }) {
 
 /* 播放地址二次解析（部分源需要走解析接口才拿到真实地址） */
 export async function resolvePlayUrl({ jsonUrl, movieUrl }) {
-  const res = await http.post('/api/json', { jsonUrl, movieUrl }, { timeout: 20000 })
+  const res = await http.post('/api/json', { jsonUrl, movieUrl }, { timeout: 35000, headers: authHeader() })
   return res.data || { success: false }
 }
 

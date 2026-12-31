@@ -12,6 +12,8 @@ const express = require('express');
 const { safeRequest } = require('../utils/urlGuard');
 const { sanitizeVod } = require('../utils/sanitize');
 const { isVipSource, canWatchVip, lockVod } = require('../utils/vip');
+const { isPaidParser, resolvePaid } = require('../utils/parser');
+const { createRateLimiter } = require('../middleware/rateLimit');
 
 const router = express.Router();
 
@@ -117,13 +119,38 @@ router.post('/detail', async (req, res) => {
 });
 
 // ---------- 播放地址二次解析 ----------
-router.post('/json', async (req, res) => {
+// 计费解析每次都花钱：会员专享时只给会员用，并按账号限速，防止被脚本刷光次数
+const paidLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: 20,
+  message: '解析太频繁了，请稍后再试',
+  keyOf: (req) => req.paidUser,
+});
+
+async function guardPaidParser(req, res, next) {
+  try {
+    const parser = decodeApiUrl((req.body || {}).jsonUrl);
+    if (!isPaidParser(parser)) return next();
+    const member = await canWatchVip(req);
+    if (!member && (await isVipSource(parser))) {
+      return res.json({ success: false, message: '本片为会员专享，开通会员后即可观看' });
+    }
+    if (member) req.paidUser = req.headers.authorization;
+    paidLimiter(req, res, next);
+  } catch (err) {
+    console.error('[parse] 权限检查失败:', err.message);
+    res.json({ success: false, message: '解析失败，请稍后重试' });
+  }
+}
+
+router.post('/json', guardPaidParser, async (req, res) => {
   let { jsonUrl, movieUrl } = req.body || {};
   const parser = decodeApiUrl(jsonUrl);
   if (!parser) {
     return res.json({ success: false, message: '解析失败，请联系管理员' });
   }
   try {
+    if (isPaidParser(parser)) return res.json(await resolvePaid(parser, movieUrl));
     const url = String(parser) + (movieUrl === undefined || movieUrl === null ? '' : String(movieUrl));
     const response = await safeRequest(url, { timeout: 15000 });
     const payload = response.data || {};

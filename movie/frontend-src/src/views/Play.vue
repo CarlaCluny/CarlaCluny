@@ -23,6 +23,7 @@ const iframeWarn = ref(false)
 const videoRef = ref(null)
 
 let hlsInstance = null
+let playSeq = 0 // 每次清场加一，作废还没返回的解析
 let guardTimer = null
 let iframeTimer = null
 
@@ -43,6 +44,7 @@ const nextEp = computed(() =>
 )
 
 function cleanup() {
+  playSeq++
   clearTimeout(guardTimer)
   clearTimeout(iframeTimer)
   iframeWarn.value = false
@@ -103,11 +105,11 @@ function startGuard(onlyManifest = false) {
   }, 15000)
 }
 
-/** 直接播一个确定的播放地址 */
-async function playDirect(url) {
+/** 直接播一个确定的播放地址；resolved 表示来自解析接口，一定是视频流，没有后缀也不走网页框架 */
+async function playDirect(url, resolved = false) {
   if (!url) return fail('这一集没有播放地址')
 
-  if (/\.m3u8(\?|$)/i.test(url)) {
+  if (/\.m3u8(\?|$)/i.test(url) || (resolved && /m3u8/i.test(url))) {
     try {
       const Hls = await loadHlsScript()
       if (Hls && Hls.isSupported()) {
@@ -141,7 +143,7 @@ async function playDirect(url) {
     }
   }
 
-  if (/\.(mp4|webm|ogg)(\?|$)/i.test(url)) {
+  if (resolved || /\.(mp4|webm|ogg)(\?|$)/i.test(url)) {
     playerMode.value = 'native'
     await nextTick()
     videoRef.value.src = url
@@ -165,6 +167,7 @@ function useIframe(url) {
 
 async function setupPlayer() {
   cleanup()
+  const seq = playSeq
   if (vod.value?.vip_locked) {
     playerMode.value = 'locked'
     return
@@ -179,15 +182,21 @@ async function setupPlayer() {
   }
 
   // 分享页链接：先走解析接口换真实地址
+  let reason = ''
   for (const parser of jsonParsers.value) {
     try {
       const res = await resolvePlayUrl({ jsonUrl: encodeApiUrl(parser), movieUrl: url })
-      if (res.success && res.url) return playDirect(res.url)
+      // 解析要等几秒，期间换了集或离开页面就不再播旧的
+      if (seq !== playSeq) return
+      if (res.success && res.url) return playDirect(res.url, true)
+      reason = res.message || reason
     } catch (e) {
-      /* 换下一个解析 */
+      if (seq !== playSeq) return
+      reason = e?.response?.data?.message || reason
     }
   }
 
+  if (reason) toast.warn(reason)
   useIframe(url)
 }
 
@@ -255,6 +264,7 @@ let openedId = ''
 
 async function openFromRoute() {
   const seq = ++openSeq
+  playSeq++
   openedId = String(route.params.id)
   apiUrl.value = decodeApiUrl(route.query.api)
   lineIndex.value = Number(route.query.line) || 0
@@ -264,7 +274,8 @@ async function openFromRoute() {
     if (seq !== openSeq) return
     apiUrl.value = sources.value[0]?.api || mainApi.value || ''
   }
-  await loadDetail(() => seq === openSeq)
+  // 解析接口写在站点配置里，直接打开播放链接时要等它加载完
+  await Promise.all([loadDetail(() => seq === openSeq), loadSite().catch(() => {})])
   if (seq === openSeq && vod.value) {
     setupPlayer()
     remember()

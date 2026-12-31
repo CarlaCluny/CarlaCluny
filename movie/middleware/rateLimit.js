@@ -5,7 +5,7 @@
  * 纯内存实现，进程重启即清空；多实例部署时各算各的（够用，想要全局限速
  * 再接 Redis）。会定期清理过期窗口，避免 Map 无限增长。
  */
-function createRateLimiter({ windowMs = 5 * 60 * 1000, max = 10, message = '操作过于频繁，请稍后再试' } = {}) {
+function createRateLimiter({ windowMs = 5 * 60 * 1000, max = 10, message = '操作过于频繁，请稍后再试', keyOf } = {}) {
   const hits = new Map(); // ip -> { count, reset }
 
   // 定期清理过期条目
@@ -20,7 +20,8 @@ function createRateLimiter({ windowMs = 5 * 60 * 1000, max = 10, message = '操�
   return function rateLimit(req, res, next) {
     // 只用 req.ip：是否采信 X-Forwarded-For 由 app 的 trust proxy 决定，
     // 直接读该请求头会被客户端伪造，从而绕过限速。
-    const ip = req.ip || 'unknown';
+    // keyOf 可改成按账号计数，避免同一出口 IP 的用户互相影响。
+    const ip = (keyOf && keyOf(req)) || req.ip || 'unknown';
 
     const now = Date.now();
     let rec = hits.get(ip);

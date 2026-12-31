@@ -13,6 +13,7 @@
 const express = require('express');
 const { db } = require('../db/index');
 const { authenticateAdmin } = require('../middleware/adminAuth');
+const { PARSE_HOST, exposesParseKey } = require('../utils/parser');
 
 const router = express.Router();
 
@@ -35,6 +36,12 @@ function updateWebInfo(req, res) {
   }
   if (Object.keys(data).length === 0) {
     return res.status(400).json({ message: '没有要修改的有效字段' });
+  }
+  // 站点配置会发给每个访客，计费解析的 KEY 写进来就等于公开
+  if (Object.values(data).some(exposesParseKey)) {
+    return res.status(400).json({
+      message: `不要把 KEY 填在这里，会被访客看到。请填 https://${PARSE_HOST}/?url= ，KEY 写进服务器 .env 的 PARSE_API_KEY`
+    });
   }
 
   db.query('UPDATE web_info SET ? WHERE id = 1', data, (err, result) => {

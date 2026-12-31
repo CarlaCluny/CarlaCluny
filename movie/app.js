@@ -93,6 +93,8 @@ const { ensureAdminPassword } = require('./utils/adminInit');
 testDbConnection();
 // 首次启动：清除出厂默认管理员口令，改为随机强口令并打印到日志
 ensureAdminPassword(db);
+// 提前备好首页各分类，访客打开不用等采集源
+require('./utils/source').startWarm(db);
 
 server.listen(PORT, () => {
   console.log(`

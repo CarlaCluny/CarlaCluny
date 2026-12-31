@@ -7,6 +7,7 @@ const jwt = require("jsonwebtoken");
 const router = express.Router();
 const { db } = require("../db/index");
 const { safeRequest } = require("../utils/urlGuard");
+const { getList, hotUrl } = require("../utils/source");
 const { sanitizeVod } = require("../utils/sanitize");
 const { isVipSource, lockVod } = require("../utils/vip");
 const { JWT_SECRET: ADMIN_JWT_SECRET } = require("../middleware/adminAuth");
@@ -66,21 +67,18 @@ router.post("/hot", async (req, res) => {
   const { type, page = 1, api_url } = req.body || {};
   if (!api_url) return res.json({ success: false, message: "缺少接口地址" });
   try {
-    const sep = api_url.includes("?") ? "&" : "?";
-    const url = `${api_url}${sep}ac=detail&t=${encodeURIComponent(type)}&pg=${encodeURIComponent(page)}`;
-    const r = await safeRequest(url, { timeout: 10000 });
-    const list = Array.isArray(r.data && r.data.list) ? r.data.list : [];
-    if (!list.length && r.data && r.data.msg) console.error('[hot] 采集源没有返回数据:', r.data.msg);
+    const { list, total, pagecount, msg } = await getList(String(api_url), hotUrl(String(api_url), type, page));
+    if (!list.length && msg) console.error('[hot] 采集源没有返回数据:', msg);
     const vipOnly = await isVipSource(api_url);
     const data = list.map((v) => {
       const vodId = v.vod_id !== undefined ? v.vod_id : v.id;
       return sanitizeVod({ ...(vipOnly ? lockVod(v) : v), id: vodId, vod_id: vodId });
     });
     // 总页数、总数原样带给前端做翻页；采集源没给时为 0，由前端兜底
-    const { total, pagecount } = r.data || {};
     res.json({ success: true, data, total: Number(total) || 0, pagecount: Number(pagecount) || 0 });
   } catch (e) {
-    res.json({ success: false, message: "获取热门数据失败" });
+    console.error('[hot] 读取列表失败:', e.message);
+    res.json({ success: false, message: "采集源响应太慢，请稍后再试" });
   }
 });
 

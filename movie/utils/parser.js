@@ -43,8 +43,28 @@ function exposesParseKey(text) {
     });
 }
 
-/** 调用计费解析，返回 { success, url, message } */
-async function resolvePaid(parser, movieUrl) {
+// 同一链接 3 分钟内复用结果：刷新页面、多人看同一集不用再等。
+// 播放地址带时效签名，有效期由对方决定，所以不能存太久
+const RESULT_TTL = 3 * 60 * 1000;
+const results = new Map();
+const running = new Map();
+
+/**
+ * 请求平台。线路丢包时请求经常石沉大海，15 秒没回应就再发一次：
+ * 如果上一次其实已经解析好，平台会命中缓存，不会再扣次数。不同时发多个，以免重复扣费。
+ */
+async function callApi(target) {
+  try {
+    return await safeRequest(target, { timeout: 15000, reuse: true });
+  } catch (e) {
+    if (e.name === 'SafeUrlError' || e.response) throw e;
+    console.error('[parse] 第一次请求没有回应，重试:', e.message);
+    return safeRequest(target, { timeout: 20000, reuse: true });
+  }
+}
+
+/** 调用计费解析，返回 { success, url, message }；fresh 为真时不用存下的结果 */
+async function resolvePaid(parser, movieUrl, fresh = false) {
   const link = String(movieUrl || '').trim();
   // 已经是直链就不用花次数
   if (DIRECT_MEDIA.test(link)) return { success: true, url: link, message: '获取成功' };
@@ -59,12 +79,23 @@ async function resolvePaid(parser, movieUrl) {
   const target = new URL(parseUrl(parser).pathname, PARSE_API);
   target.searchParams.set('key', key);
   target.searchParams.set('url', link);
-  const { data } = await safeRequest(target.toString(), { timeout: 30000 });
+  const done = results.get(link);
+  if (!fresh && done && Date.now() - done.at < RESULT_TTL) return { success: true, url: done.url, message: '获取成功' };
+  if (!running.has(link)) {
+    running.set(link, request(target.toString(), link).finally(() => running.delete(link)));
+  }
+  return running.get(link);
+}
+
+async function request(target, link) {
+  const { data } = await callApi(target);
   const payload = data || {};
   if (payload.balance_warning) console.warn('[parse] 套餐次数提醒:', payload.balance_warning);
 
   const code = Number(payload.code);
   if (code === 200 && /^https?:\/\//i.test(payload.url)) {
+    if (results.size >= 500) results.delete(results.keys().next().value);
+    results.set(link, { url: payload.url, at: Date.now() });
     return { success: true, url: payload.url, message: '获取成功' };
   }
   console.error(`[parse] 解析失败 code=${payload.code}:`, payload.msg || '没有返回可用地址');

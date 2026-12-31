@@ -13,6 +13,7 @@ const { safeRequest } = require('../utils/urlGuard');
 const { sanitizeVod } = require('../utils/sanitize');
 const { isVipSource, canWatchVip, lockVod } = require('../utils/vip');
 const { isPaidParser, resolvePaid } = require('../utils/parser');
+const { getList, getVod } = require('../utils/source');
 const { createRateLimiter } = require('../middleware/rateLimit');
 
 const router = express.Router();
@@ -42,10 +43,8 @@ function isTimeout(err) {
   return !!err && (err.code === 'ECONNABORTED' || err.code === 'ETIMEDOUT' || err.code === 'ESOCKETTIMEDOUT');
 }
 
-function toList(data) {
-  if (data && Array.isArray(data.list)) return data.list;
-  if (data && data.msg) console.error('[search] 采集源没有返回数据:', data.msg);
-  return [];
+function logEmpty(msg) {
+  if (msg) console.error('[search] 采集源没有返回数据:', msg);
 }
 
 // ---------- 代理预检（浏览器跨域预请求） ----------
@@ -74,9 +73,10 @@ router.post('/search', async (req, res) => {
       encodeURIComponent(keyword || '') +
       '&pg=' +
       encodeURIComponent(page);
-    const response = await safeRequest(url, { timeout: 12000 });
+    const result = await getList(String(base), url);
+    if (!result.list.length) logEmpty(result.msg);
     const vipOnly = await isVipSource(base);
-    const list = toList(response.data).map((v) => (vipOnly ? lockVod(v) : v));
+    const list = result.list.map((v) => (vipOnly ? lockVod(v) : v));
     res.json({
       success: list.length > 0,
       message: list.length > 0 ? '搜索成功' : '啊欧，没有找到相关数据',
@@ -100,19 +100,18 @@ router.post('/detail', async (req, res) => {
     return res.json({ success: false, message: '获取信息失败', data: [] });
   }
   try {
-    const url = String(base) + API_QUERY + '&ids=' + encodeURIComponent(ids === undefined ? '' : ids);
-    const response = await safeRequest(url, { timeout: 12000 });
-    const list = toList(response.data);
-    if (!list.length) {
+    const { vod, msg } = await getVod(String(base), ids === undefined ? '' : String(ids));
+    if (!vod) {
+      logEmpty(msg);
       return res.json({ success: false, message: '啊欧，没有找到相关的数据', data: [] });
     }
     const locked = (await isVipSource(base)) && !(await canWatchVip(req));
-    res.json({ success: true, data: sanitizeVod(locked ? lockVod(list[0], true) : list[0]) });
+    res.json({ success: true, data: sanitizeVod(locked ? lockVod(vod, true) : vod) });
   } catch (err) {
     console.error('[search] 获取详情失败:', err.message);
     res.json({
       success: false,
-      message: isTimeout(err) ? '获取信息超时' : '获取信息失败',
+      message: isTimeout(err) ? '采集源响应太慢，请再试一次' : '获取信息失败，请再试一次',
       data: [],
     });
   }
@@ -150,7 +149,7 @@ router.post('/json', guardPaidParser, async (req, res) => {
     return res.json({ success: false, message: '解析失败，请联系管理员' });
   }
   try {
-    if (isPaidParser(parser)) return res.json(await resolvePaid(parser, movieUrl));
+    if (isPaidParser(parser)) return res.json(await resolvePaid(parser, movieUrl, req.body.fresh === true));
     const url = String(parser) + (movieUrl === undefined || movieUrl === null ? '' : String(movieUrl));
     const response = await safeRequest(url, { timeout: 15000 });
     const payload = response.data || {};

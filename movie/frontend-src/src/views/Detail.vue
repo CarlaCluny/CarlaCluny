@@ -223,7 +223,7 @@ watch(isVip, () => {
 
       <div v-else-if="failed || !vod" class="empty panel">
         <span class="empty-title">这部片子暂时取不到</span>
-        <span>可能是采集源换地址了，换个源或稍后再试</span>
+        <span>采集源响应不稳定，点一下重新加载通常就好</span>
         <button class="btn btn-ghost btn-sm" style="margin-top: 8px" @click="loadDetail">重新加载</button>
       </div>
 

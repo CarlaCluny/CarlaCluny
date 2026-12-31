@@ -164,13 +164,41 @@ function isBlockedAddress(ip) {
   return true; // 认不出来的格式一律不放行
 }
 
+// 解析结果记 5 分钟，省掉每次请求前的域名查询；用之前仍会逐个校验
+const DNS_TTL = 5 * 60 * 1000;
+const dnsCache = new Map();
+
 function lookupAll(host) {
+  const hit = dnsCache.get(host);
+  if (hit && Date.now() - hit.at < DNS_TTL) return Promise.resolve(hit.list);
   return new Promise((resolve, reject) => {
     dns.lookup(host, { all: true, verbatim: true }, (err, addresses) => {
       if (err) return reject(new SafeUrlError('域名解析失败: ' + host));
-      resolve((addresses || []).map((item) => item.address));
+      const list = (addresses || []).map((item) => item.address);
+      if (dnsCache.size > 200) dnsCache.clear();
+      if (list.length) dnsCache.set(host, { list, at: Date.now() });
+      resolve(list);
     });
   });
+}
+
+// 复用连接：线路丢包时重新握手最慢。键里带上校验过的 IP，连接不会串到别的地址
+const agents = new Map();
+
+function reusableAgent(url, pinned, agentOptions) {
+  const key = `${url.protocol}//${url.host}|${pinned || ''}`;
+  let agent = agents.get(key);
+  if (!agent) {
+    if (agents.size >= 50) {
+      const [oldKey, old] = agents.entries().next().value;
+      old.destroy();
+      agents.delete(oldKey);
+    }
+    const options = { ...agentOptions, keepAlive: true, maxFreeSockets: 4, timeout: 60000 };
+    agent = url.protocol === 'https:' ? new https.Agent(options) : new http.Agent(options);
+    agents.set(key, agent);
+  }
+  return agent;
 }
 
 /**
@@ -230,7 +258,8 @@ async function assertSafeUrl(rawUrl) {
 
 /**
  * 安全出站请求。用法与 axios 基本一致，返回 axios response。
- * options: { method, data, headers, timeout, maxRedirects }
+ * options: { method, data, headers, timeout, maxRedirects, responseType,
+ *            reuse（复用连接）, signal, onDownloadProgress }
  */
 async function safeRequest(rawUrl, options = {}) {
   const timeout = options.timeout || DEFAULT_TIMEOUT;
@@ -256,7 +285,9 @@ async function safeRequest(rawUrl, options = {}) {
           ? callback(null, [{ address: pinned, family }])
           : callback(null, pinned, family);
     }
-    const agent = isHttps ? new https.Agent(agentOptions) : new http.Agent(agentOptions);
+    let agent;
+    if (options.reuse) agent = reusableAgent(url, pinned, agentOptions);
+    else agent = isHttps ? new https.Agent(agentOptions) : new http.Agent(agentOptions);
 
     const response = await axios.request({
       url: url.toString(),
@@ -272,6 +303,8 @@ async function safeRequest(rawUrl, options = {}) {
       maxBodyLength: MAX_BODY_BYTES,
       validateStatus: (status) => status >= 200 && status < 400,
       responseType: options.responseType || 'json',
+      signal: options.signal,
+      onDownloadProgress: options.onDownloadProgress,
     });
 
     if (response.status >= 300 && response.status < 400 && response.headers.location) {

@@ -5,7 +5,7 @@ import { fetchDetail, encodeApiUrl, decodeApiUrl, resolvePlayUrl } from '../api'
 import { useSite } from '../stores/site'
 import { useUser } from '../stores/user'
 import { parsePlayUrl, saveHistory, cleanText } from '../utils/data'
-import { toast } from '../utils/toast'
+import { useWideScreen } from '../utils/wideScreen'
 
 const route = useRoute()
 const router = useRouter()
@@ -19,8 +19,13 @@ const lineIndex = ref(Number(route.query.line) || 0)
 const epIndex = ref(Number(route.query.ep) || 0)
 const playerMode = ref('loading') // hls | native | iframe | fail | locked
 const failMsg = ref('')
+const waitMsg = ref('')
 const iframeWarn = ref(false)
 const videoRef = ref(null)
+const playerRef = ref(null)
+
+const canPlay = computed(() => ['hls', 'native', 'iframe'].includes(playerMode.value))
+const { wide, full, enter: enterWide, exit: exitWide } = useWideScreen(playerRef, () => canPlay.value)
 
 let hlsInstance = null
 let playSeq = 0 // 每次清场加一，作废还没返回的解析
@@ -45,6 +50,7 @@ const nextEp = computed(() =>
 
 function cleanup() {
   playSeq++
+  waitMsg.value = ''
   clearTimeout(guardTimer)
   clearTimeout(iframeTimer)
   iframeWarn.value = false
@@ -89,6 +95,12 @@ function loadHlsScript() {
 function fail(message) {
   playerMode.value = 'fail'
   failMsg.value = message || '播放失败'
+}
+
+/** 没拿到影片资料就整部重来，否则只重新取当前这一集 */
+function retry() {
+  if (!vod.value) return openFromRoute()
+  setupPlayer(true)
 }
 
 function startGuard(onlyManifest = false) {
@@ -165,7 +177,7 @@ function useIframe(url) {
   }, 9000)
 }
 
-async function setupPlayer() {
+async function setupPlayer(fresh = false) {
   cleanup()
   const seq = playSeq
   if (vod.value?.vip_locked) {
@@ -183,25 +195,28 @@ async function setupPlayer() {
 
   // 分享页链接：先走解析接口换真实地址
   let reason = ''
+  if (jsonParsers.value.length) waitMsg.value = '正在获取播放地址，请稍等…'
   for (const parser of jsonParsers.value) {
     try {
-      const res = await resolvePlayUrl({ jsonUrl: encodeApiUrl(parser), movieUrl: url })
+      const res = await resolvePlayUrl({ jsonUrl: encodeApiUrl(parser), movieUrl: url, fresh })
       // 解析要等几秒，期间换了集或离开页面就不再播旧的
       if (seq !== playSeq) return
       if (res.success && res.url) return playDirect(res.url, true)
       reason = res.message || reason
     } catch (e) {
       if (seq !== playSeq) return
-      reason = e?.response?.data?.message || reason
+      reason = e?.response?.data?.message || '网络不稳定，没拿到播放地址'
     }
   }
+  waitMsg.value = ''
 
-  if (reason) toast.warn(reason)
+  if (jsonParsers.value.length) return fail(reason || '没拿到播放地址')
   useIframe(url)
 }
 
 async function loadDetail(isCurrent) {
   loading.value = true
+  if (playerMode.value === 'fail') playerMode.value = 'loading'
   try {
     const res = await fetchDetail({ apiUrl: apiUrl.value, ids: route.params.id })
     if (!isCurrent()) return
@@ -212,10 +227,10 @@ async function loadDetail(isCurrent) {
         epIndex.value = 0
       }
     } else {
-      fail('详情取不到，无法播放')
+      fail(res.message || '没取到影片信息，请再试一次')
     }
   } catch (e) {
-    if (isCurrent()) fail('网络异常，稍后再试')
+    if (isCurrent()) fail('网络不稳定，请再试一次')
   } finally {
     if (isCurrent()) loading.value = false
   }
@@ -323,17 +338,27 @@ watch(
 
 <template>
   <div class="page play-page">
-    <button class="back" @click="goDetail">
-      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
-        <path d="m14 6-6 6 6 6" stroke-linecap="round" stroke-linejoin="round" />
-      </svg>
-      返回详情
-    </button>
+    <div class="top">
+      <button class="back" @click="goDetail">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="m14 6-6 6 6 6" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        返回详情
+      </button>
+      <button v-if="canPlay" class="back wide-btn" @click="enterWide">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M9 4H4v5M15 20h5v-5M4 4l6 6M20 20l-6-6" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        横屏播放
+      </button>
+    </div>
 
     <div class="stage">
-      <div class="player" :data-state="playerMode">
-        <div v-if="loading" class="player-loading">
+      <div ref="playerRef" class="player" :class="{ wide }" :data-state="playerMode">
+        <button v-if="wide || full" class="exit-wide" @click="exitWide">退出横屏</button>
+        <div v-if="loading || playerMode === 'loading'" class="player-loading">
           <span class="spinner"></span>
+          <p v-if="waitMsg">{{ waitMsg }}</p>
         </div>
 
         <video
@@ -381,7 +406,8 @@ watch(
           </svg>
           <p>{{ failMsg }}</p>
           <div class="fail-actions">
-            <button v-if="lines.length > 1" class="btn btn-primary btn-sm" @click="switchLine((lineIndex + 1) % lines.length)">
+            <button class="btn btn-primary btn-sm" @click="retry">重试</button>
+            <button v-if="lines.length > 1" class="btn btn-line btn-sm" @click="switchLine((lineIndex + 1) % lines.length)">
               换条线路
             </button>
             <a v-if="currentUrl" :href="currentUrl" target="_blank" rel="noopener" class="btn btn-line btn-sm">
@@ -394,7 +420,7 @@ watch(
 
     <div class="bar">
       <div class="bar-main">
-        <h1 class="title">{{ vod?.vod_name || '加载中…' }}</h1>
+        <h1 class="title">{{ vod?.vod_name || (loading ? '加载中…' : '没有加载出来') }}</h1>
         <p class="sub">
           <span v-if="currentEp" class="ep-now">{{ currentEp.name }}</span>
           <span v-if="vod?.type_name" class="muted">· {{ vod.type_name }}</span>
@@ -448,11 +474,16 @@ watch(
   padding-top: 14px;
   padding-bottom: 30px;
 }
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
 .back {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  margin-bottom: 12px;
   padding: 7px 13px;
   border-radius: 999px;
   font-size: 13px;
@@ -486,11 +517,56 @@ watch(
   border: 0;
   background: #000;
 }
+/* 铺满窗口；竖着拿手机时整体转 90 度 */
+.player.wide {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  aspect-ratio: auto;
+}
+@media (orientation: portrait) {
+  .player.wide {
+    inset: 0 auto auto 0;
+    width: 100vh;
+    width: 100dvh;
+    height: 100vw;
+    transform-origin: 0 0;
+    transform: translateX(100vw) rotate(90deg);
+  }
+}
+/* 放在顶部正中：iPhone 自带控件占着左上、右上和底部 */
+.exit-wide {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  z-index: 3;
+  transform: translateX(-50%);
+  padding: 7px 14px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #fff;
+  background: rgba(20, 20, 24, 0.55);
+}
+/* 电脑上播放器自带全屏按钮 */
+@media (hover: hover) and (pointer: fine) {
+  .wide-btn {
+    display: none;
+  }
+}
 .player-loading {
   position: absolute;
   inset: 0;
-  display: grid;
-  place-items: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.75);
+}
+.player-loading p {
+  margin: 0;
 }
 .spinner {
   width: 34px;

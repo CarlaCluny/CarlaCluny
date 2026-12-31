@@ -42,9 +42,13 @@ const hotPicks = computed(() =>
     : list.value.slice(1, 5)
 )
 
+let loadSeq = 0
+
 async function loadPage(reset = false) {
   if (!mainApi.value) return
-  if (loading.value) return
+  // 换分类时不等上一个加载完，旧结果作废
+  if (loading.value && !reset) return
+  const seq = ++loadSeq
   if (reset) {
     page.value = 1
     noMore.value = false
@@ -54,6 +58,8 @@ async function loadPage(reset = false) {
   loading.value = true
   try {
     const res = await fetchList({ apiUrl: mainApi.value, type: activeType.value, page: page.value })
+    if (seq !== loadSeq) return
+    if (!res.success) throw new Error(res.message)
     const rows = Array.isArray(res.data) ? res.data : []
     if (!rows.length) {
       noMore.value = true
@@ -63,10 +69,10 @@ async function loadPage(reset = false) {
       page.value += 1
     }
   } catch (e) {
-    noMore.value = true
-    toast.error('列表加载失败，稍后再试')
+    if (seq !== loadSeq) return
+    toast.error('列表加载失败，请再试一次')
   } finally {
-    loading.value = false
+    if (seq === loadSeq) loading.value = false
   }
 }
 
@@ -190,7 +196,8 @@ watch(
 
       <div v-else-if="!list.length" class="empty panel">
         <span class="empty-title">还没有拿到内容</span>
-        <span>检查后台「热门库」配置里的接口地址是否正确</span>
+        <span>{{ mainApi ? '采集源响应不稳定，点一下重新加载' : '站长还没有配置采集接口' }}</span>
+        <button v-if="mainApi" class="btn btn-ghost btn-sm" style="margin-top: 8px" @click="loadPage(true)">重新加载</button>
       </div>
 
       <div v-else class="grid">

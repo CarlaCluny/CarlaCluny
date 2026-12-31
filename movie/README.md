@@ -53,7 +53,7 @@ FLUSH PRIVILEGES;
 mysql -u movie -p movie < 9.0.0数据库.sql
 ```
 
-导完应该有 6 张表：`admin_users` `users` `user_history` `card_keys` `web_info`，外加索引。
+导完应该有 5 张表：`admin_users` `users` `user_history` `card_keys` `web_info`。
 `users` / `card_keys` / `user_history` 都是空表，这是正常的。
 
 ---
@@ -64,7 +64,7 @@ mysql -u movie -p movie < 9.0.0数据库.sql
 cp .env.example .env
 ```
 
-打开 `.env` 填四样东西：
+打开 `.env`，填数据库账号密码、两把密钥和解析 Key，其余保持默认：
 
 ```ini
 DB_HOST=127.0.0.1
@@ -84,6 +84,9 @@ ADMIN_JWT_EXPIRES_IN=3d
 
 API_QUERY=?ac=detail
 SSRF_ALLOW_HOSTS=
+
+# 解析平台的 API Key，没有就先留空，见第六节
+PARSE_API_KEY=
 ```
 
 - `SSRF_ALLOW_HOSTS` 默认留空 = 禁止后端访问任何内网地址。只有你自己在内网搭了采集源才需要填，多个用逗号分隔。
@@ -187,10 +190,10 @@ WHERE id = 1;
 cd frontend-src
 npm install
 npm run dev      # 本地开发，热更新
-npm run build    # 产物输出到 dist/
+npm run build    # 产物直接输出到上一层的 public/
 ```
 
-把 `dist/` 里的东西覆盖到上一层的 `public/`（保留 `public/hls.min.js`），刷新就是新皮肤。
+构建会清空并重新生成 `public/`，后台和图片从 `frontend-src/public/` 带过去。要换静态文件请改 `frontend-src/public/`，别直接放进 `public/`。
 
 改的时候注意：
 - 接口路径在 `src/api/`，别动路径和返回字段，后端不用跟着改

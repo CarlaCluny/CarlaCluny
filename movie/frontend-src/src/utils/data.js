@@ -26,7 +26,7 @@ export function parseCarousel(raw) {
     .filter((it) => it.img || it.name)
 }
 
-/** 热门库：第一行接口地址，后面每行 分类名,type_id|分类名,type_id */
+/** 热门库：第一行接口地址，第二行 分类名,type_id|分类名,type_id（不填就不分类，显示全部最新） */
 export function parseHotDb(raw) {
   const empty = { apiUrl: '', categories: [] }
   if (!raw) return empty
@@ -34,9 +34,9 @@ export function parseHotDb(raw) {
     .split('\n')
     .map((s) => s.trim())
     .filter(Boolean)
-  if (lines.length < 2) return empty
+  if (!lines.length) return empty
   const apiUrl = lines[0]
-  const categories = lines[1]
+  const categories = (lines[1] || '')
     .split('|')
     .map((seg) => {
       const [name, type] = seg.split(',').map((s) => (s || '').trim())

@@ -40,7 +40,9 @@ function isTimeout(err) {
 }
 
 function toList(data) {
-  return data && Array.isArray(data.list) ? data.list : [];
+  if (data && Array.isArray(data.list)) return data.list;
+  if (data && data.msg) console.error('[search] 采集源没有返回数据:', data.msg);
+  return [];
 }
 
 // ---------- 代理预检（浏览器跨域预请求） ----------

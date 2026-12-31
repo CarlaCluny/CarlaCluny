@@ -69,6 +69,7 @@ router.post("/hot", async (req, res) => {
     const url = `${api_url}${sep}ac=detail&t=${encodeURIComponent(type)}&pg=${encodeURIComponent(page)}`;
     const r = await safeRequest(url, { timeout: 10000 });
     const list = Array.isArray(r.data && r.data.list) ? r.data.list : [];
+    if (!list.length && r.data && r.data.msg) console.error('[hot] 采集源没有返回数据:', r.data.msg);
     const data = list.map((v) => {
       const vodId = v.vod_id !== undefined ? v.vod_id : v.id;
       return sanitizeVod({ ...v, id: vodId, vod_id: vodId });

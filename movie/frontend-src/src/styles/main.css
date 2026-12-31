@@ -65,6 +65,13 @@ body {
   overflow-x: hidden;
 }
 
+/* 播放器铺满窗口时：页面不滚动，浏览器边框跟着变黑 */
+html.player-wide,
+html.player-wide body {
+  overflow: hidden;
+  background: #000;
+}
+
 a {
   color: inherit;
   text-decoration: none;

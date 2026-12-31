@@ -6,6 +6,7 @@ import { useSite } from '../stores/site'
 import { useUser } from '../stores/user'
 import { parsePlayUrl, saveHistory, cleanText } from '../utils/data'
 import { useWideScreen } from '../utils/wideScreen'
+import PlayerControls from '../components/PlayerControls.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -25,7 +26,24 @@ const videoRef = ref(null)
 const playerRef = ref(null)
 
 const canPlay = computed(() => ['hls', 'native', 'iframe'].includes(playerMode.value))
-const { wide, full, enter: enterWide, exit: exitWide } = useWideScreen(playerRef, () => canPlay.value)
+const {
+  wide,
+  full,
+  systemOnly,
+  enter: enterWide,
+  enterSystem,
+  exit: exitWide
+} = useWideScreen(playerRef, videoRef, () => canPlay.value)
+const isVideo = computed(() => ['hls', 'native'].includes(playerMode.value))
+/** 全屏或横屏时用自己的控制条；网页框架里的播放器管不到，仍用它自带的 */
+const ownControls = computed(() => (wide.value || full.value) && isVideo.value)
+
+const FILL_KEY = 'playerFill'
+const fill = ref(localStorage.getItem(FILL_KEY) === '1') // 铺满屏幕，会裁掉一点边
+function toggleFill() {
+  fill.value = !fill.value
+  localStorage.setItem(FILL_KEY, fill.value ? '1' : '0')
+}
 
 let hlsInstance = null
 let playSeq = 0 // 每次清场加一，作废还没返回的解析
@@ -345,17 +363,26 @@ watch(
         </svg>
         返回详情
       </button>
-      <button v-if="canPlay" class="back wide-btn" @click="enterWide">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M9 4H4v5M15 20h5v-5M4 4l6 6M20 20l-6-6" stroke-linecap="round" stroke-linejoin="round" />
-        </svg>
-        横屏播放
-      </button>
+      <div v-if="canPlay" class="view-btns">
+        <button v-if="systemOnly && isVideo" class="back system-btn" @click="enterSystem">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M9 4H4v5M15 20h5v-5M4 4l6 6M20 20l-6-6" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          全屏
+        </button>
+        <button class="back wide-btn" @click="enterWide">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="7" width="18" height="10" rx="2" />
+            <path d="M17.5 12v.1" stroke-linecap="round" />
+          </svg>
+          {{ systemOnly ? '横屏' : '横屏播放' }}
+        </button>
+      </div>
     </div>
 
     <div class="stage">
-      <div ref="playerRef" class="player" :class="{ wide }" :data-state="playerMode">
-        <button v-if="wide || full" class="exit-wide" @click="exitWide">退出横屏</button>
+      <div ref="playerRef" class="player" :class="{ wide, fill: ownControls && fill }" :data-state="playerMode">
+        <button v-if="(wide || full) && !ownControls" class="exit-wide" @click="exitWide">退出横屏</button>
         <div v-if="loading || playerMode === 'loading'" class="player-loading">
           <span class="spinner"></span>
           <p v-if="waitMsg">{{ waitMsg }}</p>
@@ -364,10 +391,21 @@ watch(
         <video
           v-show="playerMode === 'hls' || playerMode === 'native'"
           ref="videoRef"
-          controls
+          :controls="!ownControls"
           playsinline
           :poster="vod?.vod_pic"
         ></video>
+
+        <PlayerControls
+          v-if="ownControls"
+          :video="videoRef"
+          :title="[vod?.vod_name, currentEp?.name].filter(Boolean).join(' · ')"
+          :has-next="!!nextEp"
+          :fill="fill"
+          @exit="exitWide"
+          @next="playEpisode(epIndex + 1)"
+          @toggle-fill="toggleFill"
+        />
 
         <iframe
           v-if="playerMode === 'iframe'"
@@ -492,6 +530,10 @@ watch(
   background: var(--bg-soft);
   transition: all 0.18s;
 }
+.view-btns {
+  display: flex;
+  gap: 8px;
+}
 .back:hover {
   color: var(--brand-ink);
   background: var(--brand-soft);
@@ -517,6 +559,15 @@ watch(
   border: 0;
   background: #000;
 }
+.player.fill video {
+  object-fit: cover;
+}
+/* 控制条的安全区：左右避开刘海，底部避开横条 */
+.player {
+  --safe-l: env(safe-area-inset-left);
+  --safe-r: env(safe-area-inset-right);
+  --safe-b: env(safe-area-inset-bottom);
+}
 /* 铺满窗口；竖着拿手机时整体转 90 度 */
 .player.wide {
   position: fixed;
@@ -532,9 +583,12 @@ watch(
     height: 100vw;
     transform-origin: 0 0;
     transform: translateX(100vw) rotate(90deg);
+    --safe-l: env(safe-area-inset-top);
+    --safe-r: env(safe-area-inset-bottom);
+    --safe-b: env(safe-area-inset-left);
   }
 }
-/* 放在顶部正中：iPhone 自带控件占着左上、右上和底部 */
+/* 只在网页框架播放、加载中或出错时出现，正常播放时退出按钮在控制条里 */
 .exit-wide {
   position: absolute;
   top: 10px;

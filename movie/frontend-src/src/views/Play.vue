@@ -2,6 +2,7 @@
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { fetchDetail, encodeApiUrl, decodeApiUrl, resolvePlayUrl } from '../api'
+import { loadHls, prepareHls, HLS_OPTIONS } from '../utils/hls'
 import { useSite } from '../stores/site'
 import { useUser } from '../stores/user'
 import { parsePlayUrl, saveHistory, cleanText } from '../utils/data'
@@ -45,6 +46,7 @@ function toggleFill() {
   localStorage.setItem(FILL_KEY, fill.value ? '1' : '0')
 }
 
+const DIRECT = /\.(m3u8|mp4|webm|ogg)(\?|$)/i
 let hlsInstance = null
 let playSeq = 0 // 每次清场加一，作废还没返回的解析
 let guardTimer = null
@@ -92,24 +94,6 @@ function cleanup() {
   }
 }
 
-function loadHlsScript() {
-  if (window.Hls) return Promise.resolve(window.Hls)
-  return new Promise((resolve, reject) => {
-    const exist = document.querySelector('script[data-hls]')
-    if (exist) {
-      exist.addEventListener('load', () => resolve(window.Hls))
-      exist.addEventListener('error', reject)
-      return
-    }
-    const s = document.createElement('script')
-    s.src = '/hls.min.js'
-    s.setAttribute('data-hls', '1')
-    s.onload = () => resolve(window.Hls)
-    s.onerror = () => reject(new Error('播放器组件加载失败'))
-    document.head.appendChild(s)
-  })
-}
-
 function fail(message) {
   playerMode.value = 'fail'
   failMsg.value = message || '播放失败'
@@ -121,31 +105,27 @@ function retry() {
   setupPlayer(true)
 }
 
-function startGuard(onlyManifest = false) {
+/** 25 秒还什么都没拿到才算线路失效；拿到了就不打扰，慢一点也让它继续 */
+function startGuard() {
   clearTimeout(guardTimer)
   guardTimer = setTimeout(() => {
-    const v = videoRef.value
-    if (!v) return
-    if (onlyManifest) {
-      // 只在完全没拿到流的情况下报错（拿到清单就不打扰用户）
-      if (v.readyState === 0) fail('加载超时，这条线路可能失效了')
-      return
-    }
-    if (v.readyState < 2) fail('加载超时，这条线路可能失效了')
-  }, 15000)
+    if (videoRef.value?.readyState === 0) fail('加载超时，这条线路可能失效了')
+  }, 25000)
 }
 
 /** 直接播一个确定的播放地址；resolved 表示来自解析接口，一定是视频流，没有后缀也不走网页框架 */
 async function playDirect(url, resolved = false) {
   if (!url) return fail('这一集没有播放地址')
+  const seq = playSeq
 
   if (/\.m3u8(\?|$)/i.test(url) || (resolved && /m3u8/i.test(url))) {
     try {
-      const Hls = await loadHlsScript()
+      const Hls = await loadHls()
+      if (seq !== playSeq) return
       if (Hls && Hls.isSupported()) {
         playerMode.value = 'hls'
         await nextTick()
-        hlsInstance = new Hls({ maxBufferLength: 30, manifestLoadingTimeOut: 12000 })
+        hlsInstance = new Hls(HLS_OPTIONS)
         hlsInstance.attachMedia(videoRef.value)
         hlsInstance.loadSource(url)
         hlsInstance.on(Hls.Events.MANIFEST_PARSED, () => {
@@ -156,7 +136,7 @@ async function playDirect(url, resolved = false) {
         hlsInstance.on(Hls.Events.ERROR, (_e, data) => {
           if (data?.fatal) fail('这条线路播不动，换条线路或换个源试试')
         })
-        startGuard(true)
+        startGuard()
         return
       }
       if (videoRef.value?.canPlayType('application/vnd.apple.mpegurl')) {
@@ -207,7 +187,7 @@ async function setupPlayer(fresh = false) {
   if (!url) return fail('这一集没有播放地址')
 
   // 直链直接播
-  if (/\.m3u8(\?|$)/i.test(url) || /\.(mp4|webm|ogg)(\?|$)/i.test(url)) {
+  if (DIRECT.test(url)) {
     return playDirect(url)
   }
 
@@ -216,7 +196,7 @@ async function setupPlayer(fresh = false) {
   if (jsonParsers.value.length) waitMsg.value = '正在获取播放地址，请稍等…'
   for (const parser of jsonParsers.value) {
     try {
-      const res = await resolvePlayUrl({ jsonUrl: encodeApiUrl(parser), movieUrl: url, fresh })
+      const res = await resolvePlayUrl({ parser, movieUrl: url, fresh })
       // 解析要等几秒，期间换了集或离开页面就不再播旧的
       if (seq !== playSeq) return
       if (res.success && res.url) return playDirect(res.url, true)
@@ -252,6 +232,17 @@ async function loadDetail(isCurrent) {
   } finally {
     if (isCurrent()) loading.value = false
   }
+}
+
+/** 快看完时先取好下一集的地址，点下一集马上能播 */
+let preparedUrl = ''
+function prepareNext() {
+  const v = videoRef.value
+  const url = nextEp.value?.url
+  if (!v || !url || url === preparedUrl || !jsonParsers.value.length || DIRECT.test(url)) return
+  if (!(v.duration - v.currentTime < 150 && v.currentTime > v.duration / 2)) return
+  preparedUrl = url
+  resolvePlayUrl({ parser: jsonParsers.value[0], movieUrl: url }).catch(() => {})
 }
 
 function remember() {
@@ -307,6 +298,7 @@ async function openFromRoute() {
     if (seq !== openSeq) return
     apiUrl.value = sources.value[0]?.api || mainApi.value || ''
   }
+  prepareHls() // 和取地址同时进行，不等地址到了才开始下
   // 解析接口写在站点配置里，直接打开播放链接时要等它加载完
   await Promise.all([loadDetail(() => seq === openSeq), loadSite().catch(() => {})])
   if (seq === openSeq && vod.value) {
@@ -394,6 +386,7 @@ watch(
           :controls="!ownControls"
           playsinline
           :poster="vod?.vod_pic"
+          @timeupdate="prepareNext"
         ></video>
 
         <PlayerControls

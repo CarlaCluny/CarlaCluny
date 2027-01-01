@@ -54,15 +54,14 @@ app.use('/api', hotRouter);
 app.use('/auth', authRouter);
 app.use('/vip', vipRouter);
 
-// 前端静态资源（放在业务路由之后，避免静态中间件遮挡接口）
-app.use(express.static(path.join(__dirname, 'public')));
+// 前台、后台页面和静态文件（放在业务路由之后，避免遮挡接口）
+const { mountFrontend, sendHome, sendConsole } = require('./utils/frontend');
+mountFrontend(app);
 
 // ---------- SPA 回落 ----------
 // 后台是独立的一套前端，挂在 /console 下，任何子路径都返回它自己的 index.html。
 // 这一条必须在前台回落之前，否则刷新 /console/xxx 会被前台吞掉。
-app.get('/console*', (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'console', 'index.html'));
-});
+app.get('/console*', sendConsole);
 
 // 前台 SPA：非接口路径一律交给前端路由处理
 app.get('*', (req, res, next) => {
@@ -70,7 +69,7 @@ app.get('*', (req, res, next) => {
   if (apiPrefix.some((p) => req.path === p || req.path.startsWith(p + '/'))) {
     return next();
   }
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+  sendHome(req, res, next);
 });
 
 // ---------- 统一错误处理 ----------

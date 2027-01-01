@@ -14,10 +14,35 @@
     <meta name="description" content="海量高清番剧在线观看，每日更新，追番不间断。" />
     <meta name="keywords" content="番剧,动漫,在线观看,追番" />
     <title>番剧放映厅</title>
-    <script type="module" crossorigin src="/assets/index-BNp8OFGq.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-BpjIc4ZF.css">
+    <!-- 程序下载好之前先画出页面的样子，不留一片空白；夜间模式直接用深色，不会闪白 -->
+    <script>
+      try {
+        document.documentElement.setAttribute('data-theme', localStorage.getItem('anime-theme') || 'light')
+      } catch (e) {}
+    </script>
+    <style>
+      .boot { max-width: var(--page-max); margin: 0 auto; padding: 0 20px }
+      .boot i { display: block; border-radius: 14px; background: var(--bg-soft) }
+      .boot-top { height: var(--header-h); display: flex; align-items: center; justify-content: space-between }
+      .boot-hero { aspect-ratio: 16 / 7.2; max-height: 420px }
+      .boot-row { display: grid; grid-template-columns: repeat(6, 1fr); gap: 18px; margin-top: 26px }
+      .boot-row i { aspect-ratio: 3 / 4 }
+      @media (max-width: 768px) {
+        .boot { padding: 0 14px }
+        .boot-hero { aspect-ratio: 16 / 10 }
+        .boot-row { grid-template-columns: repeat(3, 1fr); gap: 10px }
+      }
+    </style>
+    <script type="module" crossorigin src="/assets/index-CBOVbB5l.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-BHyus5eE.css">
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app">
+      <div class="boot" aria-hidden="true">
+        <div class="boot-top"><i style="width: 132px; height: 34px"></i><i style="width: 64px; height: 34px"></i></div>
+        <i class="boot-hero"></i>
+        <div class="boot-row"><i></i><i></i><i></i></div>
+      </div>
+    </div>
   </body>
 </html>

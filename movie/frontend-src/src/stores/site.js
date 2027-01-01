@@ -1,5 +1,5 @@
 import { reactive, computed } from 'vue'
-import { fetchSiteInfo } from '../api'
+import { fetchSiteInfo, seedHomeLists } from '../api'
 import { parseCarousel, parseHotDb, parseSearchApi } from '../utils/data'
 
 const state = reactive({
@@ -18,6 +18,7 @@ function applyInfo(info) {
   state.info = info || {}
   state.carousel = parseCarousel(info?.carousel)
   state.hotDb = parseHotDb(info?.hot_db)
+  seedHomeLists(state.hotDb.apiUrl)
   state.sources = parseSearchApi(info?.search_api)
   document.title = info?.web_title || '番剧放映厅'
   if (info?.icon_url) {

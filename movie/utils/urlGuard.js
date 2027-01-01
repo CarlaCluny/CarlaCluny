@@ -164,13 +164,12 @@ function isBlockedAddress(ip) {
   return true; // 认不出来的格式一律不放行
 }
 
-// 解析结果记 5 分钟，省掉每次请求前的域名查询；用之前仍会逐个校验
+// 域名查询记 5 分钟；过期后一小时内先用旧的，同时在后台更新，用户不用等。用之前仍会逐个校验 IP
 const DNS_TTL = 5 * 60 * 1000;
+const DNS_KEEP = 60 * 60 * 1000;
 const dnsCache = new Map();
 
-function lookupAll(host) {
-  const hit = dnsCache.get(host);
-  if (hit && Date.now() - hit.at < DNS_TTL) return Promise.resolve(hit.list);
+function lookupNow(host) {
   return new Promise((resolve, reject) => {
     dns.lookup(host, { all: true, verbatim: true }, (err, addresses) => {
       if (err) return reject(new SafeUrlError('域名解析失败: ' + host));
@@ -180,6 +179,86 @@ function lookupAll(host) {
       resolve(list);
     });
   });
+}
+
+async function lookupAll(host) {
+  const hit = dnsCache.get(host);
+  const age = hit ? Date.now() - hit.at : Infinity;
+  if (age < DNS_TTL) return hit.list;
+  const job = lookupNow(host);
+  if (age >= DNS_KEEP) return job;
+  job.catch(() => {});
+  return hit.list;
+}
+
+/**
+ * 抢先建连接
+ * 线路丢包时最慢的是握手：丢一个包，系统要等 1、3、7 秒才重发。所以迟迟没连上就再开一条，
+ * 谁先通用谁。这时请求还没发出去，按次计费的接口不会被重复扣次数。
+ */
+const DIAL_AT = [0, 600, 1500, 3000, 6000];
+const DIAL_LIMIT = 12000;
+const SPARE_KEEP = 50 * 1000;
+
+function dialFirst(dial, options, readyEvent) {
+  return new Promise((resolve, reject) => {
+    const pending = new Set();
+    const timers = [];
+    const finish = (settle, value) => {
+      timers.forEach(clearTimeout);
+      pending.delete(value);
+      for (const socket of pending) socket.destroy();
+      pending.clear();
+      settle(value);
+    };
+    const start = () => {
+      const socket = dial(options);
+      pending.add(socket);
+      socket.once(readyEvent, () => pending.has(socket) && finish(resolve, socket));
+      socket.on('error', (err) => {
+        // 对方明确拒绝，再开几条也一样
+        if (pending.delete(socket) && !pending.size) finish(reject, err);
+      });
+    };
+    for (const delay of DIAL_AT) timers.push(setTimeout(start, delay));
+    timers.push(
+      setTimeout(() => finish(reject, Object.assign(new Error('连接超时'), { code: 'ETIMEDOUT' })), DIAL_LIMIT)
+    );
+  });
+}
+
+function racingAgent(isHttps, options) {
+  const agent = isHttps ? new https.Agent(options) : new http.Agent(options);
+  const dial = agent.createConnection.bind(agent);
+  const readyEvent = isHttps ? 'secureConnect' : 'connect';
+  let spare = null;
+  let warming = false;
+
+  agent.createConnection = (opts, done) => {
+    const ready = spare;
+    spare = null;
+    if (ready && !ready.destroyed && ready.writable) return ready;
+    dialFirst(dial, opts, readyEvent).then((socket) => done(null, socket), done);
+  };
+
+  /** 提前连好一条备着，50 秒没用上就关掉 */
+  agent.warm = async (url) => {
+    if (warming || spare || Object.keys(agent.freeSockets).length) return;
+    const servername = net.isIP(url.hostname) ? '' : url.hostname;
+    const target = { ...agent.options, host: url.hostname, port: url.port || (isHttps ? 443 : 80), servername };
+    warming = true;
+    const socket = await dialFirst(dial, target, readyEvent).finally(() => {
+      warming = false;
+    });
+    spare = socket;
+    socket.once('close', () => {
+      if (spare === socket) spare = null;
+    });
+    setTimeout(() => {
+      if (spare === socket) socket.destroy();
+    }, SPARE_KEEP).unref();
+  };
+  return agent;
 }
 
 // 复用连接：线路丢包时重新握手最慢。键里带上校验过的 IP，连接不会串到别的地址
@@ -195,7 +274,7 @@ function reusableAgent(url, pinned, agentOptions) {
       agents.delete(oldKey);
     }
     const options = { ...agentOptions, keepAlive: true, maxFreeSockets: 4, timeout: 60000 };
-    agent = url.protocol === 'https:' ? new https.Agent(options) : new http.Agent(options);
+    agent = racingAgent(url.protocol === 'https:', options);
     agents.set(key, agent);
   }
   return agent;
@@ -256,6 +335,22 @@ async function assertSafeUrl(rawUrl) {
   return { url, host, addresses };
 }
 
+function pinTo(pinned) {
+  if (!pinned) return {};
+  const family = net.isIPv6(pinned) ? 6 : 4;
+  // Node 20+ 默认以 { all: true } 调用 lookup，此时必须回调数组
+  const lookup = (hostname, options, callback) =>
+    options && options.all ? callback(null, [{ address: pinned, family }]) : callback(null, pinned, family);
+  return { lookup };
+}
+
+/** 提前和某个网站连好，随后的 safeRequest（reuse）不用再等握手；连不上也不影响后面的请求 */
+async function warmConnection(rawUrl) {
+  const { url, addresses } = await assertSafeUrl(rawUrl);
+  const pinned = addresses && addresses[0];
+  await reusableAgent(url, pinned, pinTo(pinned)).warm(url);
+}
+
 /**
  * 安全出站请求。用法与 axios 基本一致，返回 axios response。
  * options: { method, data, headers, timeout, maxRedirects, responseType,
@@ -276,15 +371,7 @@ async function safeRequest(rawUrl, options = {}) {
 
     // 把连接目标钉死在刚校验过的 IP 上，避免解析结果被换掉（DNS 重绑定）
     const pinned = addresses && addresses[0];
-    const agentOptions = { keepAlive: false, timeout };
-    if (pinned) {
-      const family = net.isIPv6(pinned) ? 6 : 4;
-      // Node 20+ 默认以 { all: true } 调用 lookup，此时必须回调数组
-      agentOptions.lookup = (hostname, lookupOptions, callback) =>
-        lookupOptions && lookupOptions.all
-          ? callback(null, [{ address: pinned, family }])
-          : callback(null, pinned, family);
-    }
+    const agentOptions = { keepAlive: false, timeout, ...pinTo(pinned) };
     let agent;
     if (options.reuse) agent = reusableAgent(url, pinned, agentOptions);
     else agent = isHttps ? new https.Agent(agentOptions) : new http.Agent(agentOptions);
@@ -331,5 +418,6 @@ module.exports = {
   SafeUrlError,
   assertSafeUrl,
   safeRequest,
+  warmConnection,
   isBlockedAddress,
 };

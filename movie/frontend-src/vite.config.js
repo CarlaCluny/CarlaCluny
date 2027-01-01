@@ -1,9 +1,10 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import precompress from './precompress.js'
 
 // 构建产物直接输出到后端 express 的静态目录 public/
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [vue(), precompress()],
   base: '/',
   build: {
     outDir: '../public',

@@ -6,6 +6,7 @@ import { useSite } from '../stores/site'
 import { useUser } from '../stores/user'
 import { fetchDetail, fetchList, encodeApiUrl, decodeApiUrl } from '../api'
 import { parsePlayUrl, cleanText, typeOf, yearOf, areaOf, remarkBadge, sameVod } from '../utils/data'
+import { prepareHls } from '../utils/hls'
 import { toast } from '../utils/toast'
 
 const route = useRoute()
@@ -90,6 +91,8 @@ async function loadDetail() {
     if (res.success && res.data) {
       vod.value = res.data
       loadRelated(res.data, seq)
+      // 能看的人多半会点播放，先把播放组件下好
+      if (!res.data.vip_locked) prepareHls()
     } else {
       failed.value = true
       if (res.message) toast.error(res.message)

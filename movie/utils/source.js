@@ -10,6 +10,7 @@
  */
 const { setTimeout: sleep } = require('timers/promises');
 const { safeRequest } = require('./urlGuard');
+const { parseHome } = require('./siteInfo');
 
 const API_QUERY = process.env.API_QUERY || '?ac=detail';
 const FRESH = 10 * 60 * 1000; // 保鲜期内直接用
@@ -157,6 +158,12 @@ function getList(base, url) {
   });
 }
 
+/** 只看缓存里有没有这一页，不发请求；没有或太旧返回 null */
+function peekList(url) {
+  const hit = touch('list|' + url);
+  return hit && Date.now() - hit.at < SOFT ? JSON.parse(hit.text) : null;
+}
+
 /** 读一部影片的完整资料 → { vod, msg }，没有时 vod 为 null */
 function getVod(base, id) {
   return read(vodKey(base, id), async () => {
@@ -171,15 +178,15 @@ function hotUrl(api, type, page) {
   return `${api}${sep}ac=detail&t=${encodeURIComponent(type === undefined ? '' : type)}&pg=${encodeURIComponent(page)}`;
 }
 
-/** 启动后和之后每 20 分钟，把首页各分类的第一页备好 */
+/** 启动后和之后每 20 分钟，把首页各分类和「全部」的第一页备好 */
 function startWarm(db) {
   const run = async () => {
     try {
       const [rows] = await db.promise().query('SELECT hot_db FROM web_info WHERE id = 1');
-      const [api, cats = ''] = String((rows[0] && rows[0].hot_db) || '').split('\n').map((s) => s.trim()).filter(Boolean);
+      const { api, types } = parseHome(rows[0] && rows[0].hot_db);
       if (!api) return;
-      const types = cats.split('|').map((c) => (c.split(',')[1] || '').trim()).filter(Boolean).slice(0, 12);
-      for (const type of types.length ? types : ['']) await getList(api, hotUrl(api, type, 1)).catch(() => {});
+      // 空的是「全部」，片库页默认打开它
+      for (const type of [...types.slice(0, 12), '']) await getList(api, hotUrl(api, type, 1)).catch(() => {});
     } catch (e) {
       console.error('[source] 首页预热失败:', e.message);
     }
@@ -188,4 +195,4 @@ function startWarm(db) {
   setInterval(run, WARM_EVERY).unref();
 }
 
-module.exports = { getList, getVod, hotUrl, startWarm };
+module.exports = { getList, getVod, peekList, hotUrl, startWarm };

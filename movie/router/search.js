@@ -11,8 +11,9 @@
 const express = require('express');
 const { safeRequest } = require('../utils/urlGuard');
 const { sanitizeVod } = require('../utils/sanitize');
+const { toCards } = require('../utils/cards');
 const { isVipSource, canWatchVip, lockVod } = require('../utils/vip');
-const { isPaidParser, resolvePaid } = require('../utils/parser');
+const { isPaidParser, resolvePaid, warmPaid } = require('../utils/parser');
 const { getList, getVod } = require('../utils/source');
 const { createRateLimiter } = require('../middleware/rateLimit');
 
@@ -60,7 +61,7 @@ router.options('/proxy/*', (req, res) => {
 
 // ---------- 搜索 ----------
 router.post('/search', async (req, res) => {
-  const { api, keyword, page = 1 } = req.body || {};
+  const { api, keyword, page = 1, brief } = req.body || {}; // brief：只要卡片上的几项
   const base = decodeApiUrl(api);
   if (!base) {
     return res.json({ success: false, message: '搜索失败，请稍后再试', data: [] });
@@ -75,13 +76,11 @@ router.post('/search', async (req, res) => {
       encodeURIComponent(page);
     const result = await getList(String(base), url);
     if (!result.list.length) logEmpty(result.msg);
+    const found = result.list.length > 0;
+    const reply = { success: found, message: found ? '搜索成功' : '啊欧，没有找到相关数据' };
+    if (brief) return res.json({ ...reply, data: toCards(result.list) });
     const vipOnly = await isVipSource(base);
-    const list = result.list.map((v) => (vipOnly ? lockVod(v) : v));
-    res.json({
-      success: list.length > 0,
-      message: list.length > 0 ? '搜索成功' : '啊欧，没有找到相关数据',
-      data: list.map(sanitizeVod),
-    });
+    res.json({ ...reply, data: result.list.map((v) => sanitizeVod(vipOnly ? lockVod(v) : v)) });
   } catch (err) {
     console.error('[search] 搜索失败:', err.message);
     res.json({
@@ -107,6 +106,7 @@ router.post('/detail', async (req, res) => {
     }
     const locked = (await isVipSource(base)) && !(await canWatchVip(req));
     res.json({ success: true, data: sanitizeVod(locked ? lockVod(vod, true) : vod) });
+    if (!locked) warmPaid();
   } catch (err) {
     console.error('[search] 获取详情失败:', err.message);
     res.json({
@@ -151,7 +151,7 @@ router.post('/json', guardPaidParser, async (req, res) => {
   try {
     if (isPaidParser(parser)) return res.json(await resolvePaid(parser, movieUrl, req.body.fresh === true));
     const url = String(parser) + (movieUrl === undefined || movieUrl === null ? '' : String(movieUrl));
-    const response = await safeRequest(url, { timeout: 15000 });
+    const response = await safeRequest(url, { timeout: 15000, reuse: true });
     const payload = response.data || {};
     if (Number(payload.code) === 200 && payload.url) {
       return res.json({ success: true, url: payload.url, message: '获取成功' });

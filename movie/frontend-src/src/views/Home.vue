@@ -27,7 +27,7 @@ const slides = computed(() => {
   if (carousel.value.length) return carousel.value
   return list.value.slice(0, 5).map((v) => ({
     name: v.vod_name,
-    info: cleanText(v.vod_content || v.vod_blurb || '').slice(0, 120),
+    info: cleanText(v.vod_blurb).slice(0, 120),
     img: v.vod_pic,
     url: `${location.origin}${location.pathname}#/detail/${v.vod_id || v.id}?api=${encodeApiUrl(mainApi.value)}`
   }))
@@ -150,7 +150,7 @@ watch(
         <button v-for="(v, i) in hotPicks" :key="v.vod_id || i" class="mini" @click="openDetail(v)">
           <span v-if="hasRank" class="rank" :class="'r' + i">{{ i + 1 }}</span>
           <span class="mini-poster">
-            <img v-if="v.vod_pic" :src="v.vod_pic" alt="" loading="lazy" />
+            <img v-if="v.vod_pic" :src="v.vod_pic" alt="" loading="lazy" decoding="async" />
           </span>
           <span class="mini-body">
             <strong class="ellipsis">{{ v.vod_name }}</strong>

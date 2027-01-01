@@ -33,7 +33,7 @@ function onError(e) {
 <template>
   <article class="card" @click="open">
     <div class="poster">
-      <img v-if="poster" :src="poster" :alt="vod.vod_name" loading="lazy" @error="onError" />
+      <img v-if="poster" :src="poster" :alt="vod.vod_name" loading="lazy" decoding="async" @error="onError" />
       <div v-else class="poster-fallback">
         <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.6">
           <rect x="3" y="5" width="18" height="14" rx="3" />

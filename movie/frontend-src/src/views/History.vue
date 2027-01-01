@@ -105,7 +105,7 @@ onMounted(loadAll)
     <div v-else class="rows">
       <article v-for="item in list" :key="item.vod_id + '|' + item.api" class="row" @click="resume(item)">
         <div class="row-poster">
-          <img v-if="item.vod_pic" :src="item.vod_pic" :alt="item.vod_name" loading="lazy" />
+          <img v-if="item.vod_pic" :src="item.vod_pic" :alt="item.vod_name" loading="lazy" decoding="async" />
         </div>
         <div class="row-body">
           <h3 class="row-name ellipsis">{{ item.vod_name }}</h3>

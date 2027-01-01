@@ -6,7 +6,7 @@
  * KEY 只放在 .env 的 PARSE_API_KEY，由这里拼上去。采集源配置会原样发给每个访客，
  * 所以后台只填不带 KEY 的地址：https://api.xnuw.cloud/?url=
  */
-const { safeRequest } = require('./urlGuard');
+const { safeRequest, warmConnection } = require('./urlGuard');
 
 const PARSE_API = new URL(process.env.PARSE_API_URL || 'https://api.xnuw.cloud/');
 // 文档里的解析入口，KEY 不会发到这个域名的其他路径
@@ -63,6 +63,11 @@ async function callApi(target) {
   }
 }
 
+/** 用户打开详情页时就先和解析平台连好，点播放能少等一次握手。只建连接，不发请求，不扣次数 */
+function warmPaid() {
+  if ((process.env.PARSE_API_KEY || '').trim()) warmConnection(PARSE_API.href).catch(() => {});
+}
+
 /** 调用计费解析，返回 { success, url, message }；fresh 为真时不用存下的结果 */
 async function resolvePaid(parser, movieUrl, fresh = false) {
   const link = String(movieUrl || '').trim();
@@ -102,4 +107,4 @@ async function request(target, link) {
   return { success: false, message: MESSAGES[code] || '解析服务暂不可用，请联系管理员' };
 }
 
-module.exports = { PARSE_HOST: PARSE_API.host, isPaidParser, exposesParseKey, resolvePaid };
+module.exports = { PARSE_HOST: PARSE_API.host, isPaidParser, exposesParseKey, resolvePaid, warmPaid };

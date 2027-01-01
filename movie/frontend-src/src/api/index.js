@@ -1,9 +1,5 @@
-import axios from 'axios'
-
-export const http = axios.create({
-  baseURL: '',
-  timeout: 15000
-})
+import { http } from '../utils/http'
+import { memo, remember, forget } from '../utils/memo'
 
 /* ---------------- 后端响应解包 ----------------
  * 站点信息接口返回 enc_<base64>_<salt> 形式：
@@ -54,8 +50,32 @@ function authHeader() {
   return token ? { Authorization: `Bearer ${token}` } : {}
 }
 
+/* ---------------- 首页 HTML 里带来的数据 ----------------
+ * 后端把站点信息和首页影片直接写在网页里，省掉两轮请求。没带上时照常请求接口。
+ */
+const boot = (() => {
+  try {
+    return JSON.parse(document.getElementById('boot')?.textContent || '{}')
+  } catch (e) {
+    return {}
+  }
+})()
+
+const listKey = (apiUrl, type, page, keyword) => ['list', apiUrl, type ?? '', page, keyword].join('|')
+
+/** 首页影片属于哪个采集源，要等站点信息解析出来才知道 */
+export function seedHomeLists(apiUrl) {
+  for (const { type, ...page } of boot.lists || []) remember(listKey(apiUrl, type, 1, ''), { success: true, ...page })
+  boot.lists = null
+}
+
 /* ---------------- 站点信息 ---------------- */
 export async function fetchSiteInfo() {
+  if (boot.web) {
+    const ready = decodePayload(boot.web)
+    boot.web = null
+    if (ready?.data) return ready
+  }
   const res = await http.get('/api/web', { timeout: 12000 })
   const data = decodePayload(res.data)
   if (!data || !data.data) throw new Error('站点信息为空')
@@ -66,25 +86,50 @@ export async function fetchSiteInfo() {
 // 后端最多等采集源 25 秒并自动重试，前端要比它更有耐心
 const SOURCE_TIMEOUT = 32000
 
-export async function fetchList({ apiUrl, type, page = 1, keyword = '' }) {
-  if (keyword) {
-    const res = await http.post('/api/search', { api: apiUrl, keyword, page }, { timeout: SOURCE_TIMEOUT })
-    return res.data || { success: false, data: [] }
-  }
-  const res = await http.post('/api/hot', { type, page, api_url: apiUrl }, { timeout: SOURCE_TIMEOUT })
-  return res.data || { success: false, data: [] }
+const hasData = (res) => res.success && !!res.data?.length
+
+export function fetchList({ apiUrl, type, page = 1, keyword = '' }) {
+  return memo(
+    listKey(apiUrl, type, page, keyword),
+    async () => {
+      const res = keyword
+        ? await http.post('/api/search', { api: apiUrl, keyword, page, brief: 1 }, { timeout: SOURCE_TIMEOUT })
+        : await http.post('/api/hot', { type, page, api_url: apiUrl, brief: 1 }, { timeout: SOURCE_TIMEOUT })
+      return res.data || { success: false, data: [] }
+    },
+    hasData
+  )
 }
 
-/* 带上登录态：播放地址只发给用过邀请码的账号 */
-export async function fetchDetail({ apiUrl, ids }) {
-  const res = await http.post('/api/detail', { api: apiUrl, ids }, { timeout: SOURCE_TIMEOUT, headers: authHeader() })
-  return res.data || { success: false, data: null }
+/* 带上登录态：播放地址只发给用过邀请码的账号。还不能看的不留，登录或填码后要重新取 */
+export function fetchDetail({ apiUrl, ids }) {
+  const headers = authHeader()
+  return memo(
+    ['vod', apiUrl, ids, headers.Authorization].join('|'),
+    async () => {
+      const res = await http.post('/api/detail', { api: apiUrl, ids }, { timeout: SOURCE_TIMEOUT, headers })
+      return res.data || { success: false, data: null }
+    },
+    (res) => res.success && res.data && !res.data.vip_locked
+  )
 }
 
 /* 播放地址二次解析（部分源需要走解析接口才拿到真实地址） */
-export async function resolvePlayUrl({ jsonUrl, movieUrl, fresh }) {
-  const res = await http.post('/api/json', { jsonUrl, movieUrl, fresh }, { timeout: 45000, headers: authHeader() })
-  return res.data || { success: false }
+const PLAY_URL_KEEP = 3 * 60 * 1000 // 地址有时效，不能留太久
+
+export function resolvePlayUrl({ parser, movieUrl, fresh }) {
+  const headers = authHeader()
+  const key = ['play', parser, movieUrl, headers.Authorization].join('|')
+  if (fresh) forget(key)
+  return memo(
+    key,
+    async () => {
+      const res = await http.post('/api/json', { jsonUrl: encodeApiUrl(parser), movieUrl, fresh }, { timeout: 45000, headers })
+      return res.data || { success: false }
+    },
+    (res) => res.success && res.url,
+    PLAY_URL_KEEP
+  )
 }
 
 export async function fetchDanmaku(url) {

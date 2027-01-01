@@ -10,6 +10,7 @@ const props = defineProps({
 const router = useRouter()
 const index = ref(0)
 const failed = ref({})
+const wanted = ref(new Set([0])) // 只加载正在看的和下一张，不一次全下
 let timer = null
 
 const count = computed(() => props.slides.length)
@@ -17,7 +18,12 @@ const count = computed(() => props.slides.length)
 function go(i) {
   if (!count.value) return
   index.value = (i + count.value) % count.value
+  want(index.value)
   restart()
+}
+
+function want(i) {
+  wanted.value.add(i).add((i + 1) % count.value)
 }
 
 function next() {
@@ -43,6 +49,7 @@ watch(
   () => props.slides.length,
   () => {
     index.value = 0
+    wanted.value = new Set([0])
     restart()
   }
 )
@@ -75,9 +82,12 @@ function touchEnd(e) {
         :class="{ clickable: !!s.url }"
       >
         <img
-          v-if="s.img && !failed[s.img]"
+          v-if="s.img && !failed[s.img] && wanted.has(i)"
           :src="s.img"
           :alt="s.name"
+          :fetchpriority="i ? 'auto' : 'high'"
+          decoding="async"
+          @load="i === index && want(i)"
           @error="failed[s.img] = true"
         />
         <div v-else class="slide-fallback"></div>

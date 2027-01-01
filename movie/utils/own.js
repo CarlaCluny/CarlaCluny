@@ -304,16 +304,20 @@ async function listAll() {
 const addresses = new Map(); // 集 ID -> { url, type, headers, direct, height, at }
 const running = new Map();
 
+const sizeText = (n) => (n > 1e9 ? (n / 1024 ** 3).toFixed(1) + ' GB' : Math.ceil(n / 1024 ** 2) + ' MB');
+
 /** 一个文件的播放地址：先要转码好的，没有就用原文件 */
 async function addressOf(fid, ep, jar) {
-  const transcoded = await quark.transcoded(fid, jar).catch((e) => {
-    if (e.kind) throw e;
+  try {
+    return await quark.transcoded(fid, jar);
+  } catch (e) {
+    if (e.kind !== 'notready') throw e;
     console.error(`[own] ${ep.file_name} 没有转码地址:`, e.message);
-    return null;
-  });
-  if (transcoded) return transcoded;
-  if (!PLAIN_VIDEO.test(ep.file_name)) throw new QuarkError('夸克还没转码好这一集，过几分钟再试');
-  return quark.original(fid, jar);
+    if (PLAIN_VIDEO.test(ep.file_name)) return quark.original(fid, jar);
+    const error = new QuarkError('夸克还没转码好这一集，过几分钟再试', 'notready');
+    error.detail = `文件：${ep.file_name}，${sizeText(ep.size)}。夸克的回答：${e.message}`;
+    throw error;
+  }
 }
 
 async function findAddress(ep, jar) {

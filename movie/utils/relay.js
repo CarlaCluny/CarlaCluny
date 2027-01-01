@@ -90,7 +90,7 @@ async function resolveOwn({ movieUrl, fresh = false, relay = false, viewer, orig
   } catch (e) {
     console.error('[own] 没拿到播放地址:', e.message);
     if (e.name !== 'QuarkError') return { success: false, message: '没拿到播放地址，请稍后再试' };
-    return { success: false, message: e.kind === 'login' && !detail ? '这部片暂时放不了，请联系管理员' : e.message };
+    return { success: false, message: e.kind === 'login' && !detail ? '这部片暂时放不了，请联系管理员' : e.message, detail: detail ? e.detail : undefined };
   }
 }
 

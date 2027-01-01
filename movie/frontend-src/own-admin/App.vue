@@ -31,7 +31,7 @@ let noteTimer
 function say(text, bad = false) {
   note.value = { text, bad }
   clearTimeout(noteTimer)
-  noteTimer = setTimeout(() => (note.value = null), bad ? 8000 : 4000)
+  noteTimer = setTimeout(() => (note.value = null), bad ? 20000 : 4000)
 }
 
 /** 做一件事：期间按钮变灰，失败时把原因显示出来 */
@@ -192,7 +192,7 @@ const refresh = (vod) =>
 const test = (vod) =>
   run('test' + vod.id, async () => {
     const { data } = await call('POST', `/vods/${vod.id}/test`)
-    if (!data.success) throw new Error(`「${vod.name}」放不了：${data.message}`)
+    if (!data.success) throw new Error([`「${vod.name}」放不了：${data.message}`, data.detail].filter(Boolean).join('\n'))
     say(data.direct ? `「${vod.name}」可以播放，直接连夸克，不占服务器带宽` : `「${vod.name}」可以播放，由服务器转发`)
   })
 
@@ -251,7 +251,7 @@ onUnmounted(() => clearTimeout(noteTimer))
       </div>
 
       <div class="line">
-        <label>片名<input v-model="form.name" maxlength="200" placeholder="读取分享后会自动认出来，也可以自己填" @keydown.enter="!$event.isComposing && searchInfo()" /></label>
+        <label>片名<input v-model="form.name" maxlength="200" placeholder="会自动认出来，也可以自己填" @keydown.enter="!$event.isComposing && searchInfo()" /></label>
         <button :class="{ primary: preview && !form.pic }" :disabled="!!busy || !form.name" @click="searchInfo">{{ busy === 'match' ? '查找中…' : '搜豆瓣封面和资料' }}</button>
       </div>
       <template v-if="preview || editing || matches">
@@ -320,6 +320,6 @@ onUnmounted(() => clearTimeout(noteTimer))
       <button class="primary" :disabled="!!busy" @click="saveSettings">{{ busy === 'settings' ? '保存中…' : '保存设置' }}</button>
     </section>
 
-    <div v-if="note" class="note" :class="{ bad: note.bad }" role="status">{{ note.text }}</div>
+    <div v-if="note" class="note" :class="{ bad: note.bad }" role="status" @click="note = null">{{ note.text }}</div>
   </main>
 </template>

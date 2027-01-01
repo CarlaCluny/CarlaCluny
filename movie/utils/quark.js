@@ -20,7 +20,7 @@ const VIDEO = /\.(mp4|m4v|mkv|mov|avi|flv|wmv|ts|m2ts|webm|rmvb|rm|mpg|mpeg|3gp)
 const MAX_FOLDERS = 60;
 const MAX_VIDEOS = 1000;
 
-/** kind：login 登录失效，own 分享就是这个账号自己的，gone 文件或分享没了，network 连不上夸克，其他为空 */
+/** kind：login 登录失效，own 分享就是这个账号自己的，gone 文件或分享没了，network 连不上夸克，notready 还没有播放地址，其他为空 */
 class QuarkError extends Error {
   constructor(message, kind = '') {
     super(message);
@@ -261,20 +261,49 @@ async function findFile({ name, size }, jar) {
 
 // ---------- 播放 ----------
 
-/** 夸克转码好的在线播放地址 → { url, height }，浏览器不带登录信息也能打开；还没转码好返回 null */
+/** 两个取播放地址的接口，前一个没给地址就问后一个 */
+const PLAY_WAYS = [
+  ['/file/v2/play/project', { resolutions: 'low,normal,high,super,2k,4k', supports: 'fmp4_av,m3u8,dolby_vision' }],
+  ['/file/v2/play', { resolutions: 'normal,low,high,super,2k,4k', supports: 'fmp4,m3u8' }]
+];
+
+/** 没给地址时，把夸克说的每个清晰度的情况原样记下来 */
+function playNote(list) {
+  if (!list.length) return '没有列出任何清晰度';
+  return list
+    .map((v) => [v.resolution, v.trans_status, v.accessable === undefined ? '' : `accessable=${v.accessable}`, v.member_right || v.right].filter(Boolean).join(' '))
+    .join('，');
+}
+
+/**
+ * 夸克转码好的在线播放地址 → { url, height }，浏览器不带登录信息也能打开。
+ * 没有时抛出 kind 为 notready 的错误，内容是夸克的原话
+ */
 async function transcoded(fid, jar) {
-  const { data } = await drive('/file/v2/play/project', {
-    method: 'POST',
-    jar,
-    data: { fid, resolutions: 'low,normal,high,super', supports: 'fmp4_av,m3u8' }
-  });
-  const list = ((data && data.video_list) || [])
-    .map(({ video_info: v }) => v)
-    .filter((v) => v && v.url)
-    .map((v) => ({ url: v.url, height: Math.min(Number(v.height) || 0, Number(v.width) || 0), common: !/hevc|h265|av1/i.test(v.codec || '') }));
-  // 先要所有浏览器都能放的编码，再挑 1080p 以内最清楚的
-  list.sort((a, b) => b.common - a.common || (a.height > 1080) - (b.height > 1080) || b.height - a.height);
-  return list[0] || null;
+  const notes = [];
+  for (const [path, want] of PLAY_WAYS) {
+    let list;
+    try {
+      const { data } = await drive(path, { method: 'POST', jar, data: { fid, ...want } });
+      list = (data && data.video_list) || [];
+    } catch (e) {
+      if (e.kind) throw e;
+      notes.push(e.message);
+      continue;
+    }
+    const ready = list
+      .filter((v) => v.video_info && v.video_info.url)
+      .map(({ video_info: v, ...item }) => ({
+        url: v.url,
+        height: Math.min(Number(v.height) || 0, Number(v.width) || 0),
+        common: !/hevc|h\.?265|av1|dolby|dvh/i.test(`${v.codec} ${item.resolution} ${item.video_func_type}`)
+      }));
+    // 先要所有浏览器都能放的编码，再挑 1080p 以内最清楚的
+    ready.sort((a, b) => b.common - a.common || (a.height > 1080) - (b.height > 1080) || b.height - a.height);
+    if (ready.length) return ready[0];
+    notes.push(playNote(list));
+  }
+  throw new QuarkError(notes.join('；').slice(0, 400), 'notready');
 }
 
 /** 带着登录信息取视频用的请求头，只在服务器上用，不能发给浏览器 */

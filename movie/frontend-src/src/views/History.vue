@@ -5,6 +5,8 @@ import { useUser } from '../stores/user'
 import { authApi, encodeApiUrl } from '../api'
 import { readHistory, writeHistory, removeHistory, clearHistory, timeAgo } from '../utils/data'
 import { normalizeHistory, toCloud } from '../utils/historySync'
+import { nextToWatch, progressText } from '../utils/progress'
+import { poster } from '../utils/poster'
 import { toast } from '../utils/toast'
 
 const router = useRouter()
@@ -16,9 +18,10 @@ const loading = ref(true)
 const count = computed(() => list.value.length)
 
 async function loadAll() {
-  loading.value = true
-  if (isLoggedIn.value) await syncCloudHistory()
+  // 先显示本机已有的，云端的到了再更新
   list.value = writeHistory(normalizeHistory(readHistory()))
+  loading.value = isLoggedIn.value && !list.value.length
+  if (isLoggedIn.value && (await syncCloudHistory())) list.value = readHistory()
   loading.value = false
 }
 
@@ -41,8 +44,10 @@ async function removeOne(item) {
   return pushRemoval('已删除这条记录')
 }
 
-function clearAll() {
+async function clearAll() {
   if (!list.value.length) return
+  // 等正在进行的同步结束，免得清空后又被它写回来
+  if (isLoggedIn.value) await syncCloudHistory()
   clearHistory()
   list.value = []
   return pushRemoval('观看记录已清空')
@@ -55,7 +60,7 @@ function resume(item) {
     query: {
       api: encodeApiUrl(item.api || ''),
       line: item.lineIndex || 0,
-      ep: item.episodeIndex || 0
+      ep: nextToWatch(item)
     }
   })
 }
@@ -105,12 +110,13 @@ onMounted(loadAll)
     <div v-else class="rows">
       <article v-for="item in list" :key="item.vod_id + '|' + item.api" class="row" @click="resume(item)">
         <div class="row-poster">
-          <img v-if="item.vod_pic" :src="item.vod_pic" :alt="item.vod_name" loading="lazy" decoding="async" />
+          <img v-if="item.vod_pic" v-bind="poster(item.vod_pic)" :alt="item.vod_name" loading="lazy" decoding="async" />
         </div>
         <div class="row-body">
           <h3 class="row-name ellipsis">{{ item.vod_name }}</h3>
           <p class="row-meta">
             <span v-if="item.lastEpisode" class="ep-chip">{{ item.lastEpisode }}</span>
+            <span v-if="progressText(item)">{{ progressText(item) }}</span>
             <span class="muted">{{ timeAgo(item.updatedAt) }}</span>
           </p>
           <div class="row-actions">

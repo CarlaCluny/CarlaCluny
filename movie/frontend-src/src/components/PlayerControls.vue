@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { clock } from '../utils/progress'
 
 /**
  * 横屏时的播放控制条
@@ -26,13 +27,6 @@ let hideTimer = null
 
 const seekable = computed(() => Number.isFinite(total.value) && total.value > 0)
 const percent = computed(() => (seekable.value ? Math.min(100, (now.value / total.value) * 100) : 0))
-
-function clock(sec) {
-  const s = Math.max(0, Math.floor(sec || 0))
-  const pad = (n) => String(n).padStart(2, '0')
-  const h = Math.floor(s / 3600)
-  return (h ? h + ':' : '') + pad(Math.floor((s % 3600) / 60)) + ':' + pad(s % 60)
-}
 
 function show() {
   shown.value = true

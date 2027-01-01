@@ -54,11 +54,17 @@ async function load(force = false) {
   return inflight
 }
 
+/** 某个采集源配置的解析接口（分享页链接要靠它换成真实地址） */
+function parsersOf(api) {
+  return state.sources.find((s) => s.api === api)?.jsonConfig || []
+}
+
 export function useSite() {
   return {
     site: state,
     load,
     reload: () => load(true),
+    parsersOf,
     title: computed(() => state.info.web_title || '番剧放映厅'),
     logo: computed(() => state.info.logo_url || ''),
     carousel: computed(() => state.carousel || []),

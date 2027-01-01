@@ -2,6 +2,8 @@ const IIlI1llI = require('express'), li11liiI = IIlI1llI['Router'](), {db: IIiII
 const { mergeHistory, replaceHistory } = require('../utils/history');
 const { isActiveVip } = require('../utils/vip');
 const { register, redeem, check } = require('../utils/invite');
+const { recordPlay, banMessage } = require('../utils/activity');
+const { uidSql } = require('../utils/uid');
 /** 会员已过期的按非会员返回，口径与 /user-status 一致 */
 function withVipStatus(user) {
   return { ...user, is_vip: isActiveVip(user) ? 1 : 0 };
@@ -136,7 +138,6 @@ li11liiI['post']('/register', register), li11liiI['post']('/login', (iIIiIIlI, i
     'xtTqG': 'gRBWP',
     'NSGwV': 'jvSRI',
     'iBHDW': '账号或密码错误',
-    'JonLp': '账户已被封禁',
     'DatDv': function (II1lIlll, liiiiIi1) {
       return II1lIlll === liiiiIi1;
     },
@@ -163,7 +164,7 @@ li11liiI['post']('/register', register), li11liiI['post']('/login', (iIIiIIlI, i
       return i1i1IIl !== li11iiIi;
     },
     'dHHTF': 'meSUJ',
-    'YLsxL': 'SELECT id, username, email, password, nickname, avatar, status FROM users WHERE username = ? OR email = ?'
+    'YLsxL': 'SELECT id, ' + uidSql() + ' AS uid, username, email, password, nickname, avatar, status FROM users WHERE username = ? OR email = ?'
   };
   try {
     // 安全修复：用户名/密码必须是字符串，拒绝对象等非字符串参数
@@ -206,11 +207,6 @@ li11liiI['post']('/register', register), li11liiI['post']('/login', (iIIiIIlI, i
           IIlil111 = li11I1l1['parse'](i1ii1I[0]['history_data']);
       }
       const iIl1I11I = IIiI1lI[0];
-      if (Iii1Iiil['Yecqr'](iIl1I11I['status'], 1))
-        return i1IilIi['json']({
-          'success': ![],
-          'message': Iii1Iiil['JonLp']
-        });
       try {
         const lIilil1 = await II1IiI11['compare'](l1lIliI1, iIl1I11I['password']);
         if (!lIilil1) {
@@ -225,6 +221,9 @@ li11liiI['post']('/register', register), li11liiI['post']('/login', (iIIiIIlI, i
               'message': Iii1Iiil['iBHDW']
             });
         }
+        // 密码正确才告诉他被封禁以及原因
+        if (Number(iIl1I11I['status']) !== 1)
+          return i1IilIi['json']({ 'success': false, 'message': await banMessage(iIl1I11I['id']), 'code': 'BANNED' });
         const li1iiiIl = l1liI111['sign']({
             'id': iIl1I11I['id'],
             'username': iIl1I11I['username'],
@@ -244,7 +243,7 @@ li11liiI['post']('/register', register), li11liiI['post']('/login', (iIIiIIlI, i
           'message': Iii1Iiil['iaXtA'],
           'token': li1iiiIl,
           'user': {
-            'id': iIl1I11I['id'],
+            'id': iIl1I11I['uid'],
             'username': iIl1I11I['username'],
             'email': iIl1I11I['email'],
             'nickname': iIl1I11I['nickname'],
@@ -348,10 +347,11 @@ function iiiIll1(llliiiiI, llIli111, Iiil1II1) {
           });
         // 安全修复：每次鉴权都校验封禁状态，封禁用户的 token 立即失效
         if (Number(iIlillIl[0]['status']) !== 1)
-          return llIli111['status'](403)['json']({
+          return banMessage(il1I1lIi['id']).then((message) => llIli111['status'](403)['json']({
             'success': false,
-            'message': '账户已被封禁'
-          });
+            'message': message,
+            'code': 'BANNED'
+          }));
         const lII111ll = iIlillIl[0][IIIlliiI];
         if (IiII1ill['TrgKi'](lII111ll, IIiliI1))
           return IiII1ill['IBYZl'](IiII1ill['EDodt'], IiII1ill['KwVgC']) ? lIliil1['json']({
@@ -384,7 +384,7 @@ li11liiI['get']('/check-session', iiiIll1, (Iili1i1I, IIIIl1ii) => {
       'BTRso': '查询用户信息失败:',
       'zqBXZ': '服务器内部错误',
       'QXHKO': '用户不存在',
-      'twNBV': 'SELECT id, username, email, nickname, avatar, phone, created_at, last_login_time, is_vip, vip_expire_time FROM users WHERE id = ?'
+      'twNBV': 'SELECT ' + uidSql() + ' AS id, username, email, nickname, avatar, phone, created_at, last_login_time, is_vip, vip_expire_time FROM users WHERE id = ?'
     }, ili1i1li = I1ilIIl['user']['id'], lll1li1i = iIillI1i['twNBV'];
   IIiIIII1['query'](lll1li1i, [ili1i1li], (lli1lIi, iiIl1l1) => {
     const lill1i = {
@@ -458,6 +458,7 @@ li11liiI['get']('/check-session', iiiIll1, (Iili1i1I, IIIIl1ii) => {
   if (!item.vod_id) return res.status(400).json({ success: false, message: '缺少必要的视频ID' });
   try {
     await mergeHistory(req.user.id, [item]);
+    await recordPlay(req.user.id);
     res.json({ success: true, message: '观看记录已保存' });
   } catch (e) {
     console.error('保存观看记录失败:', e);
@@ -467,7 +468,9 @@ li11liiI['get']('/check-session', iiiIll1, (Iili1i1I, IIIIl1ii) => {
   const { history } = req.body || {};
   if (!Array.isArray(history)) return res.status(400).json({ success: false, message: '历史记录格式错误' });
   try {
-    res.json({ success: true, message: '历史记录同步成功', data: await mergeHistory(req.user.id, history) });
+    const data = await mergeHistory(req.user.id, history);
+    if (history.length) await recordPlay(req.user.id, Math.max(...history.map((it) => Number(it && (it.updatedAt || it.time)) || 0)));
+    res.json({ success: true, message: '历史记录同步成功', data });
   } catch (e) {
     console.error('同步历史记录失败:', e);
     res.status(500).json({ success: false, message: '同步历史记录失败' });

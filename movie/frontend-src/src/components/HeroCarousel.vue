@@ -1,6 +1,7 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { poster } from '../utils/poster'
 
 const props = defineProps({
   slides: { type: Array, default: () => [] },
@@ -83,7 +84,7 @@ function touchEnd(e) {
       >
         <img
           v-if="s.img && !failed[s.img] && wanted.has(i)"
-          :src="s.img"
+          v-bind="poster(s.img, 720)"
           :alt="s.name"
           :fetchpriority="i ? 'auto' : 'high'"
           decoding="async"

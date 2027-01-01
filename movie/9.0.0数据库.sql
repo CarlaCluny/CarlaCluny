@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS `card_keys` (
 -- 导出  表 movie.users 结构
 CREATE TABLE IF NOT EXISTS `users` (
   `id` int(11) NOT NULL AUTO_INCREMENT COMMENT '用户ID',
+  `uid` bigint DEFAULT NULL COMMENT '对外显示的随机 10 位 UID',
   `username` varchar(50) NOT NULL COMMENT '用户名',
   `email` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '邮箱',
   `password` varchar(255) NOT NULL COMMENT '密码(加密)',
@@ -68,9 +69,13 @@ CREATE TABLE IF NOT EXISTS `users` (
   `updated_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   `pc_token` varchar(512) DEFAULT NULL,
   `mobile_token` varchar(512) DEFAULT NULL,
+  `last_play_time` datetime DEFAULT NULL COMMENT '最后播放时间',
+  `active_since` datetime DEFAULT NULL COMMENT '活跃天数从何时算起',
+  `ban_reason` varchar(20) DEFAULT NULL COMMENT '自动封禁原因(inactive:长期没有播放)',
   PRIMARY KEY (`id`),
   UNIQUE KEY `username` (`username`),
   UNIQUE KEY `email` (`email`),
+  UNIQUE KEY `uid` (`uid`),
   KEY `idx_status` (`status`),
   KEY `idx_created_at` (`created_at`)
 ) ENGINE=InnoDB AUTO_INCREMENT=11 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='用户表';

@@ -1,5 +1,6 @@
 import { http } from '../utils/http'
 import { memo, remember, forget } from '../utils/memo'
+import { isDirect } from '../utils/data'
 
 /* ---------------- 后端响应解包 ----------------
  * 站点信息接口返回 enc_<base64>_<salt> 形式：
@@ -115,21 +116,45 @@ export function fetchDetail({ apiUrl, ids }) {
 }
 
 /* 播放地址二次解析（部分源需要走解析接口才拿到真实地址） */
-const PLAY_URL_KEEP = 3 * 60 * 1000 // 地址有时效，不能留太久
+const PLAY_URL_KEEP = 2 * 60 * 60 * 1000 // 看到一半就取好下一集，要留到这一集看完
 
-export function resolvePlayUrl({ parser, movieUrl, fresh }) {
+const hasUrl = (res) => !!(res?.success && res.url)
+
+/**
+ * 返回 { success, url, at, message }，at 是地址取到的时间。
+ * ahead：提前取的，给正在播的视频让路；fresh：不用存下的，重新取。
+ */
+export async function resolvePlayUrl({ parser, movieUrl, fresh, ahead }) {
   const headers = authHeader()
   const key = ['play', parser, movieUrl, headers.Authorization].join('|')
   if (fresh) forget(key)
-  return memo(
-    key,
-    async () => {
-      const res = await http.post('/api/json', { jsonUrl: encodeApiUrl(parser), movieUrl, fresh }, { timeout: 45000, headers })
-      return res.data || { success: false }
-    },
-    (res) => res.success && res.url,
-    PLAY_URL_KEEP
-  )
+  let mine = false
+  const ask = () =>
+    memo(
+      key,
+      async () => {
+        mine = true
+        const { data } = await http.post(
+          '/api/json',
+          { jsonUrl: encodeApiUrl(parser), movieUrl, fresh, ahead },
+          { timeout: 45000, headers, priority: ahead ? 'low' : 'auto' }
+        )
+        return { ...data, at: Date.now() - (data?.age || 0) * 1000 }
+      },
+      hasUrl,
+      PLAY_URL_KEEP
+    )
+  const first = await ask().catch((e) => {
+    if (mine) throw e
+  })
+  // 等的是提前取的那一次，它没成功就自己再取一次
+  return hasUrl(first) || mine ? first : ask()
+}
+
+/** 提前取好播放地址，失败不管，真正播放时会再取 */
+export function preparePlayUrl(parsers, movieUrl) {
+  if (!parsers.length || !movieUrl || isDirect(movieUrl)) return
+  resolvePlayUrl({ parser: parsers[0], movieUrl, ahead: true }).catch(() => {})
 }
 
 export async function fetchDanmaku(url) {
@@ -152,6 +177,8 @@ export const authApi = {
   redeem: (code) => http.post('/auth/redeem', { card_key: code }, { headers: authHeader() }),
   getHistory: () => http.get('/auth/history', { headers: authHeader() }),
   putHistory: (history) => http.put('/auth/history', { history }, { headers: authHeader() }),
+  /** leaving：正在离开页面，关掉页面后也要发完 */
+  saveProgress: (item, leaving) => http.post('/auth/history', item, { headers: authHeader(), keepalive: !!leaving }),
   syncHistory: (history) => http.post('/auth/history/sync', { history }, { headers: authHeader() }),
   feedback: (payload) => http.post('/api/feedback', payload)
 }

@@ -43,9 +43,9 @@ function exposesParseKey(text) {
     });
 }
 
-// 同一链接 3 分钟内复用结果：刷新页面、多人看同一集不用再等。
-// 播放地址带时效签名，有效期由对方决定，所以不能存太久
-const RESULT_TTL = 3 * 60 * 1000;
+// 同一链接半小时内复用结果：提前解析的、多人看同一集的都不用再等，也不重复扣次数。
+// 播放地址有时效，由对方决定；用的时候已经失效，播放页会带 fresh 重新取一次
+const RESULT_TTL = 30 * 60 * 1000;
 const results = new Map();
 const running = new Map();
 
@@ -85,7 +85,7 @@ async function resolvePaid(parser, movieUrl, fresh = false) {
   target.searchParams.set('key', key);
   target.searchParams.set('url', link);
   const done = results.get(link);
-  if (!fresh && done && Date.now() - done.at < RESULT_TTL) return { success: true, url: done.url, message: '获取成功' };
+  if (!fresh && done && Date.now() - done.at < RESULT_TTL) return { success: true, url: done.url, age: Math.floor((Date.now() - done.at) / 1000), message: '获取成功' };
   if (!running.has(link)) {
     running.set(link, request(target.toString(), link).finally(() => running.delete(link)));
   }

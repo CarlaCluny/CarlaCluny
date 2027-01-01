@@ -2,11 +2,12 @@
  * 请求后端接口。只用到 GET / POST / PUT，用浏览器自带的 fetch 就够了，不必为此多下载一个请求库。
  * 返回 { data, status }；状态码不是 2xx 时抛出带 response 的错误。
  */
-async function request(method, url, body, { timeout = 15000, headers = {} } = {}) {
+async function request(method, url, body, { timeout = 15000, headers = {}, ...options } = {}) {
   const ctl = new AbortController()
   const timer = setTimeout(() => ctl.abort(), timeout)
   try {
     const res = await fetch(url, {
+      ...options,
       method,
       signal: ctl.signal,
       headers: body === undefined ? headers : { 'Content-Type': 'application/json', ...headers },

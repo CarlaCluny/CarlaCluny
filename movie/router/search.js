@@ -126,6 +126,9 @@ const paidLimiter = createRateLimiter({
   keyOf: (req) => req.paidUser,
 });
 
+// 提前解析单独算，不占用户真正点播放的次数；超过了就不提前取，点播放时照常
+const aheadLimiter = createRateLimiter({ windowMs: 60 * 1000, max: 12, keyOf: (req) => req.paidUser });
+
 async function guardPaidParser(req, res, next) {
   try {
     const parser = decodeApiUrl((req.body || {}).jsonUrl);
@@ -135,7 +138,7 @@ async function guardPaidParser(req, res, next) {
       return res.json({ success: false, message: '请登录后观看，没有账号先用邀请码注册' });
     }
     if (member) req.paidUser = req.headers.authorization;
-    paidLimiter(req, res, next);
+    (req.body.ahead === true ? aheadLimiter : paidLimiter)(req, res, next);
   } catch (err) {
     console.error('[parse] 权限检查失败:', err.message);
     res.json({ success: false, message: '解析失败，请稍后重试' });

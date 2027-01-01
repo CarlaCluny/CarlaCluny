@@ -21,6 +21,8 @@ const jwt = require('jsonwebtoken');
 const { db } = require('../db/index');
 const { authenticateAdmin, JWT_SECRET, JWT_EXPIRES_IN } = require('../middleware/adminAuth');
 const { verifyCaptcha } = require('../utils/captcha');
+const { setStatus, userColumns } = require('../utils/activity');
+const { uidSql } = require('../utils/uid');
 
 const router = express.Router();
 
@@ -163,7 +165,7 @@ router.get('/users', authenticateAdmin, (req, res) => {
   const search = req.query.search || '';
   const filter = req.query.filter || '';
 
-  let listSql = `SELECT ${USER_COLUMNS} FROM users`;
+  let listSql = `SELECT ${USER_COLUMNS}, ${uidSql()} AS uid${userColumns()} FROM users`;
   let countSql = 'SELECT COUNT(*) as total FROM users';
 
   const listParams = [];
@@ -171,8 +173,8 @@ router.get('/users', authenticateAdmin, (req, res) => {
 
   if (search) {
     const like = '%' + search + '%';
-    filterParams.push('(username LIKE ? OR email LIKE ? OR nickname LIKE ?)');
-    listParams.push(like, like, like);
+    filterParams.push(`(username LIKE ? OR email LIKE ? OR nickname LIKE ? OR ${uidSql()} = ?)`);
+    listParams.push(like, like, like, /^\d{1,10}$/.test(search) ? search : 0);
   }
 
   if (filter === 'vip') {
@@ -255,18 +257,13 @@ router.put('/users/:id/status', authenticateAdmin, (req, res) => {
     return res.status(400).json({ message: '无效的状态值' });
   }
 
-  db.query('UPDATE users SET status = ? WHERE id = ?', [status, userId], (err, result) => {
-    if (err) {
-      return res.status(500).json({ message: '服务器错误' });
-    }
-    if (result.affectedRows === 0) {
-      return res.status(404).json({ message: '用户不存在' });
-    }
-    return res.json({
-      success: true,
-      message: status === 1 ? '用户已解封' : '用户已封禁'
-    });
-  });
+  setStatus(userId, status).then(
+    (found) =>
+      found
+        ? res.json({ success: true, message: status === 1 ? '用户已解封' : '用户已封禁' })
+        : res.status(404).json({ message: '用户不存在' }),
+    () => res.status(500).json({ message: '服务器错误' })
+  );
 });
 
 /* ------------------------------------------------------------------ */

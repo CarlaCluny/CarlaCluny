@@ -11,7 +11,7 @@ import { applyTheme } from './utils/theme'
 
 const route = useRoute()
 const { load, site, title } = useSite()
-const { isLoggedIn, fetchProfile } = useUser()
+const { isLoggedIn, fetchProfile, syncCloudHistory } = useUser()
 
 const isPlay = computed(() => route.name === 'play')
 
@@ -22,7 +22,9 @@ onMounted(async () => {
   } catch (e) {
     /* 站点信息失败不阻塞页面，各页有兜底 */
   }
-  if (isLoggedIn.value) fetchProfile()
+  if (!isLoggedIn.value) return
+  await fetchProfile()
+  syncCloudHistory() // 在别的设备上看到哪，这里接着看
 })
 </script>
 

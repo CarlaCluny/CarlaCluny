@@ -1,6 +1,7 @@
 import { reactive, computed } from 'vue'
 import { authApi } from '../api'
 import { syncHistory } from '../utils/historySync'
+import { toast } from '../utils/toast'
 
 const state = reactive({
   token: localStorage.getItem('userToken') || '',
@@ -24,7 +25,7 @@ async function login(username, password) {
     device_type: window.innerWidth > 768 ? 'pc' : 'mobile'
   })
   const data = res.data || {}
-  if (!data.success) throw new Error(data.message || '登录失败')
+  if (!data.success) throw Object.assign(new Error(data.message || '登录失败'), { code: data.code })
   setToken(data.token)
   state.user = data.user || null
   state.authOpen = false
@@ -59,8 +60,19 @@ async function register({ username, nickname, password, inviteCode }) {
   return data
 }
 
-async function fetchProfile() {
-  if (!state.token) return null
+let profileJob = null // { token, job }，几处同时要资料时只请求一次
+function fetchProfile() {
+  if (!state.token) return Promise.resolve(null)
+  if (profileJob?.token === state.token) return profileJob.job
+  const mine = { token: state.token }
+  mine.job = requestProfile().finally(() => {
+    if (profileJob === mine) profileJob = null
+  })
+  profileJob = mine
+  return mine.job
+}
+
+async function requestProfile() {
   try {
     const res = await authApi.profile()
     const data = res.data || {}
@@ -68,7 +80,12 @@ async function fetchProfile() {
     else if (data.user) state.user = data.user
     return state.user
   } catch (e) {
-    if (e?.response?.status === 401) setToken('')
+    const { status, data } = e?.response || {}
+    // 登录已失效，或者账号被封禁
+    if ((status === 401 || status === 403) && data?.success === false) {
+      logout()
+      if (data.code === 'BANNED') toast(data.message, 'error', 8000)
+    }
     return null
   }
 }
@@ -78,6 +95,7 @@ async function redeem(code) {
   const res = await authApi.redeem(code)
   const data = res.data || {}
   if (!data.success) throw new Error(data.message || '邀请码没有生效')
+  profileJob = null // 填码之前发出的那次不能用
   await fetchProfile()
   return data
 }

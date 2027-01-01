@@ -10,6 +10,7 @@
  */
 const bcrypt = require('bcryptjs');
 const { db } = require('../db/index');
+const { assignUid } = require('./uid');
 const { isActiveVip } = require('./vip');
 
 const USED = '这个邀请码已经被用过了';
@@ -97,6 +98,7 @@ async function register(req, res) {
         'INSERT INTO users (username, password, nickname, is_vip, vip_expire_time, created_at) VALUES (?, ?, ?, ?, ?, NOW())',
         [body.username, hash, body.nickname || body.username, card ? 1 : 0, card ? expiryOf(card) : null]
       );
+      await assignUid(conn, created.insertId);
       if (card) await claim(conn, card, created.insertId);
     });
     res.json({ success: true, message: '注册成功' });

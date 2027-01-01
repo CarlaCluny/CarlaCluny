@@ -1,3 +1,5 @@
+import { ref } from 'vue'
+
 /* 站点配置里的几段文本都是自定义格式，统一在这里解析 */
 
 /** 轮播：每行 name,info,img,url */
@@ -120,6 +122,9 @@ export function typeOf(vod) {
   return (vod.type_name || '').toString().trim()
 }
 
+/** 能直接播的视频地址，不用经过解析接口 */
+export const isDirect = (url) => /\.(m3u8|mp4|webm|ogg)(\?|$)/i.test(url)
+
 /** 不同采集源的影片 ID 会重复，识别同一部片要带上采集源 */
 export function sameVod(a, b) {
   return String(a?.vod_id) === String(b?.vod_id) && (a?.api || '') === (b?.api || '')
@@ -128,6 +133,8 @@ export function sameVod(a, b) {
 /** 观看历史：本地存，登录后由 utils/historySync 同步到云端 */
 const HISTORY_KEY = 'watchHistory'
 const HISTORY_MAX = 100
+/** 记录每变一次就加一，页面靠它知道要重新读 */
+export const historyVersion = ref(0)
 
 export function readHistory() {
   try {
@@ -140,6 +147,7 @@ export function readHistory() {
 export function writeHistory(list) {
   const next = list.slice(0, HISTORY_MAX)
   localStorage.setItem(HISTORY_KEY, JSON.stringify(next))
+  historyVersion.value++
   return next
 }
 
@@ -156,6 +164,7 @@ export function removeHistory(item) {
 
 export function clearHistory() {
   localStorage.removeItem(HISTORY_KEY)
+  historyVersion.value++
   return []
 }
 

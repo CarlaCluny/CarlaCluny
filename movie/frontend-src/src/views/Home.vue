@@ -6,6 +6,7 @@ import VodCard from '../components/VodCard.vue'
 import { useSite } from '../stores/site'
 import { fetchList, encodeApiUrl } from '../api'
 import { remarkBadge, cleanText } from '../utils/data'
+import { poster } from '../utils/poster'
 import { toast } from '../utils/toast'
 
 const router = useRouter()
@@ -150,7 +151,7 @@ watch(
         <button v-for="(v, i) in hotPicks" :key="v.vod_id || i" class="mini" @click="openDetail(v)">
           <span v-if="hasRank" class="rank" :class="'r' + i">{{ i + 1 }}</span>
           <span class="mini-poster">
-            <img v-if="v.vod_pic" :src="v.vod_pic" alt="" loading="lazy" decoding="async" />
+            <img v-if="v.vod_pic" v-bind="poster(v.vod_pic)" alt="" loading="lazy" decoding="async" />
           </span>
           <span class="mini-body">
             <strong class="ellipsis">{{ v.vod_name }}</strong>

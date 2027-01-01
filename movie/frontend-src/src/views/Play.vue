@@ -1,17 +1,20 @@
 <script setup>
-import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { fetchDetail, encodeApiUrl, decodeApiUrl, resolvePlayUrl } from '../api'
+import { fetchDetail, encodeApiUrl, decodeApiUrl, resolvePlayUrl, preparePlayUrl, authApi } from '../api'
 import { loadHls, prepareHls, HLS_OPTIONS } from '../utils/hls'
 import { useSite } from '../stores/site'
 import { useUser } from '../stores/user'
-import { parsePlayUrl, saveHistory, cleanText } from '../utils/data'
+import { parsePlayUrl, saveHistory, cleanText, isDirect } from '../utils/data'
+import { toCloud } from '../utils/historySync'
+import { positionOf, savePosition, clock } from '../utils/progress'
+import { posterUrl } from '../utils/poster'
 import { useWideScreen } from '../utils/wideScreen'
 import PlayerControls from '../components/PlayerControls.vue'
 
 const route = useRoute()
 const router = useRouter()
-const { load: loadSite, sources, mainApi } = useSite()
+const { load: loadSite, sources, mainApi, parsersOf } = useSite()
 const { isLoggedIn, isVip, openAuth, syncCloudHistory } = useUser()
 
 const vod = ref(null)
@@ -46,11 +49,11 @@ function toggleFill() {
   localStorage.setItem(FILL_KEY, fill.value ? '1' : '0')
 }
 
-const DIRECT = /\.(m3u8|mp4|webm|ogg)(\?|$)/i
 let hlsInstance = null
 let playSeq = 0 // 每次清场加一，作废还没返回的解析
 let guardTimer = null
 let iframeTimer = null
+let urlAt = 0 // 播放地址是什么时候从解析接口取到的，直链为 0
 
 const lines = computed(() => parsePlayUrl(vod.value?.vod_play_url))
 const episodes = computed(() => lines.value[lineIndex.value]?.episodes || [])
@@ -58,17 +61,101 @@ const currentEp = computed(() => episodes.value[epIndex.value] || null)
 const currentUrl = computed(() => currentEp.value?.url || '')
 
 /** 当前源配置的解析接口（分享页链接需要它换成真实播放地址） */
-const jsonParsers = computed(() => {
-  const src = (sources.value || []).find((s) => s.api === apiUrl.value)
-  return src?.jsonConfig || []
-})
+const jsonParsers = computed(() => parsersOf(apiUrl.value))
 
 const prevEp = computed(() => (epIndex.value > 0 ? episodes.value[epIndex.value - 1] : null))
 const nextEp = computed(() =>
   epIndex.value < episodes.value.length - 1 ? episodes.value[epIndex.value + 1] : null
 )
 
+/* ---------------- 记住看到哪，下次接着播 ---------------- */
+const SAVE_EVERY = 5 * 1000
+const UPLOAD_EVERY = 60 * 1000
+
+let playing = null // 正在播的这一集，观看记录里存的内容
+let startAt = 0 // 要接着播的位置，跳到后归零；跳到之前的进度不算数
+let seekTries = 0
+let watched = 0 // 这一集播到哪了
+let saved = null // 最近存下的记录
+let savedAt = 0
+let uploaded = null // 最近传到云端的记录
+let uploadedAt = 0
+
+const resumedAt = ref(0) // 大于 0 时提示「已从这里接着播」
+let resumedTimer = null
+function showResumed(at) {
+  resumedAt.value = at
+  clearTimeout(resumedTimer)
+  resumedTimer = setTimeout(() => (resumedAt.value = 0), 8000)
+}
+function playFromStart() {
+  resumedAt.value = 0
+  videoRef.value.currentTime = 0
+  videoRef.value.play().catch(() => {})
+}
+
+/** 存下当前进度。upload 马上传到云端；leaving 表示正在离开页面 */
+function saveProgress({ upload = false, leaving = false } = {}) {
+  const v = videoRef.value
+  if (!playing || startAt || !v || !(v.duration > 0 && v.duration < Infinity)) return
+  const spot = { position: Math.floor(v.currentTime), duration: Math.floor(v.duration) }
+  // 位置没动就不存，免得暂停着的旧页面盖掉别的设备上更新的进度
+  if (saved?.position !== spot.position) {
+    savePosition(playing, playing.episodeIndex, spot)
+    saved = saveHistory({ ...playing, ...spot })[0]
+    savedAt = Date.now()
+  }
+  if (!isLoggedIn.value || saved === uploaded || !(upload || Date.now() - uploadedAt > UPLOAD_EVERY)) return
+  uploaded = saved
+  uploadedAt = Date.now()
+  authApi.saveProgress(toCloud([saved])[0], leaving).catch(() => {})
+}
+
+/** 视频能跳转时跳到上次的位置 */
+function seekStart() {
+  const v = videoRef.value
+  if (!startAt || !v || v.currentTime >= startAt - 3) return
+  // 换的线路可能短一些；有的视频不支持跳转，试几次不行就从头播
+  if (startAt > v.duration - 5 || ++seekTries > 3) startAt = 0
+  else v.currentTime = startAt
+}
+
+function onTime() {
+  const v = videoRef.value
+  if (!v?.readyState || !playing) return // 没有画面时的 0 秒不算
+  if (startAt) {
+    if (v.currentTime < startAt - 3) return
+    showResumed(startAt)
+    startAt = 0
+  }
+  watched = v.currentTime
+  if (Date.now() - savedAt > SAVE_EVERY) saveProgress()
+  prepareNext(v)
+}
+
+/** 离开页面、切到后台时存一次 */
+function onHidden(e) {
+  if (e.type === 'pagehide' || document.visibilityState === 'hidden') saveProgress({ upload: true, leaving: true })
+}
+
+/** 看到一半就取好下一集的地址。先等正在播的视频缓冲够，不跟它抢网速 */
+let preparedUrl = ''
+function prepareNext(v) {
+  const url = nextEp.value?.url
+  if (!url || url === preparedUrl || !(v.currentTime > v.duration / 2)) return
+  let ahead = 0
+  for (let i = 0; i < v.buffered.length; i++) {
+    if (v.buffered.start(i) <= v.currentTime) ahead = v.buffered.end(i) - v.currentTime
+  }
+  if (ahead < 10 && v.duration - v.currentTime > 120) return
+  preparedUrl = url
+  preparePlayUrl(jsonParsers.value, url)
+}
+
 function cleanup() {
+  saveProgress()
+  playing = null
+  resumedAt.value = 0
   playSeq++
   waitMsg.value = ''
   clearTimeout(guardTimer)
@@ -102,14 +189,28 @@ function fail(message) {
 /** 没拿到影片资料就整部重来，否则只重新取当前这一集 */
 function retry() {
   if (!vod.value) return openFromRoute()
-  setupPlayer(true)
+  reopen()
+}
+
+/** 重新取播放地址，从断的地方接着播；拖到还没加载的位置时断了，以拖到的位置为准 */
+function reopen() {
+  setupPlayer({ fresh: true, at: videoRef.value?.currentTime || watched })
+}
+
+/** 播不下去了：播放地址有时效，取到超过一分钟的先自动换新的 */
+function broken(message) {
+  if (urlAt && Date.now() - urlAt > 60000) return reopen()
+  fail(message)
+}
+function onVideoError() {
+  if (playerMode.value === 'native' && videoRef.value?.error) broken('这条线路播不动，换条线路或换个源试试')
 }
 
 /** 25 秒还什么都没拿到才算线路失效；拿到了就不打扰，慢一点也让它继续 */
 function startGuard() {
   clearTimeout(guardTimer)
   guardTimer = setTimeout(() => {
-    if (videoRef.value?.readyState === 0) fail('加载超时，这条线路可能失效了')
+    if (videoRef.value?.readyState === 0) broken('加载超时，这条线路可能失效了')
   }, 25000)
 }
 
@@ -125,7 +226,7 @@ async function playDirect(url, resolved = false) {
       if (Hls && Hls.isSupported()) {
         playerMode.value = 'hls'
         await nextTick()
-        hlsInstance = new Hls(HLS_OPTIONS)
+        hlsInstance = new Hls(startAt ? { ...HLS_OPTIONS, startPosition: startAt } : HLS_OPTIONS)
         hlsInstance.attachMedia(videoRef.value)
         hlsInstance.loadSource(url)
         hlsInstance.on(Hls.Events.MANIFEST_PARSED, () => {
@@ -134,7 +235,10 @@ async function playDirect(url, resolved = false) {
           videoRef.value?.play().catch(() => {})
         })
         hlsInstance.on(Hls.Events.ERROR, (_e, data) => {
-          if (data?.fatal) fail('这条线路播不动，换条线路或换个源试试')
+          if (!data?.fatal) return
+          const message = '这条线路播不动，换条线路或换个源试试'
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR) broken(message)
+          else fail(message)
         })
         startGuard()
         return
@@ -175,9 +279,11 @@ function useIframe(url) {
   }, 9000)
 }
 
-async function setupPlayer(fresh = false) {
+/** fresh：不用存下的播放地址，重新取；at：从这里开始播，不给就看上次看到哪 */
+async function setupPlayer({ fresh = false, at = 0 } = {}) {
   cleanup()
   const seq = playSeq
+  urlAt = 0
   if (vod.value?.vip_locked) {
     playerMode.value = 'locked'
     return
@@ -186,10 +292,28 @@ async function setupPlayer(fresh = false) {
   const url = currentUrl.value
   if (!url) return fail('这一集没有播放地址')
 
-  // 直链直接播
-  if (DIRECT.test(url)) {
-    return playDirect(url)
+  playing = {
+    vod_id: vod.value.vod_id || route.params.id,
+    vod_name: vod.value.vod_name,
+    vod_pic: vod.value.vod_pic,
+    api: apiUrl.value,
+    lineIndex: lineIndex.value,
+    episodeIndex: epIndex.value,
+    lastEpisode: currentEp.value?.name || ''
   }
+  const spot = positionOf(playing, epIndex.value)
+  startAt = watched = at || spot.position
+  seekTries = 0
+  saved = uploaded = null
+  savedAt = uploadedAt = Date.now()
+  if (!fresh) {
+    // 打开就记一条，带上原来的进度
+    saveHistory(spot.duration ? { ...playing, ...spot } : playing)
+    syncCloudHistory()
+  }
+
+  // 直链直接播
+  if (isDirect(url)) return playDirect(url)
 
   // 分享页链接：先走解析接口换真实地址
   let reason = ''
@@ -199,7 +323,10 @@ async function setupPlayer(fresh = false) {
       const res = await resolvePlayUrl({ parser, movieUrl: url, fresh })
       // 解析要等几秒，期间换了集或离开页面就不再播旧的
       if (seq !== playSeq) return
-      if (res.success && res.url) return playDirect(res.url, true)
+      if (res.success && res.url) {
+        urlAt = res.at
+        return playDirect(res.url, true)
+      }
       reason = res.message || reason
     } catch (e) {
       if (seq !== playSeq) return
@@ -221,9 +348,8 @@ async function loadDetail(isCurrent) {
     if (res.success && res.data) {
       vod.value = res.data
       if (lineIndex.value >= parsePlayUrl(res.data.vod_play_url).length) lineIndex.value = 0
-      if (epIndex.value >= (parsePlayUrl(res.data.vod_play_url)[lineIndex.value]?.episodes.length || 0)) {
-        epIndex.value = 0
-      }
+      // 看完最新一集后「继续观看」会指向还没更新的下一集，这时停在最后一集
+      epIndex.value = Math.min(epIndex.value, Math.max(0, episodes.value.length - 1))
     } else {
       fail(res.message || '没取到影片信息，请再试一次')
     }
@@ -234,31 +360,6 @@ async function loadDetail(isCurrent) {
   }
 }
 
-/** 快看完时先取好下一集的地址，点下一集马上能播 */
-let preparedUrl = ''
-function prepareNext() {
-  const v = videoRef.value
-  const url = nextEp.value?.url
-  if (!v || !url || url === preparedUrl || !jsonParsers.value.length || DIRECT.test(url)) return
-  if (!(v.duration - v.currentTime < 150 && v.currentTime > v.duration / 2)) return
-  preparedUrl = url
-  resolvePlayUrl({ parser: jsonParsers.value[0], movieUrl: url }).catch(() => {})
-}
-
-function remember() {
-  if (!vod.value || vod.value.vip_locked) return
-  saveHistory({
-    vod_id: vod.value.vod_id || route.params.id,
-    vod_name: vod.value.vod_name,
-    vod_pic: vod.value.vod_pic,
-    api: apiUrl.value,
-    lineIndex: lineIndex.value,
-    episodeIndex: epIndex.value,
-    lastEpisode: currentEp.value?.name || ''
-  })
-  syncCloudHistory()
-}
-
 function playEpisode(index) {
   if (index < 0 || index >= episodes.value.length) return
   epIndex.value = index
@@ -267,16 +368,13 @@ function playEpisode(index) {
     params: { id: route.params.id },
     query: { api: encodeApiUrl(apiUrl.value), line: lineIndex.value, ep: index }
   })
-  nextTick(() => {
-    setupPlayer()
-    remember()
-  })
+  nextTick(() => setupPlayer())
 }
 
+/** 换线路时还看原来那一集，接着原来的进度；新线路没有这一集才回到第一集 */
 function switchLine(li) {
   lineIndex.value = li
-  epIndex.value = 0
-  playEpisode(0)
+  playEpisode(epIndex.value < episodes.value.length ? epIndex.value : 0)
 }
 
 function goDetail() {
@@ -301,10 +399,7 @@ async function openFromRoute() {
   prepareHls() // 和取地址同时进行，不等地址到了才开始下
   // 解析接口写在站点配置里，直接打开播放链接时要等它加载完
   await Promise.all([loadDetail(() => seq === openSeq), loadSite().catch(() => {})])
-  if (seq === openSeq && vod.value) {
-    setupPlayer()
-    remember()
-  }
+  if (seq === openSeq && vod.value) setupPlayer()
 }
 
 function unlock() {
@@ -317,8 +412,17 @@ watch(isVip, () => {
   if (route.name === 'play' && vod.value?.vip_locked) openFromRoute()
 })
 
-onMounted(openFromRoute)
-onUnmounted(cleanup)
+onMounted(() => {
+  openFromRoute()
+  document.addEventListener('visibilitychange', onHidden)
+  window.addEventListener('pagehide', onHidden)
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', onHidden)
+  window.removeEventListener('pagehide', onHidden)
+  saveProgress({ upload: true })
+  cleanup()
+})
 
 // 停留在播放页时换成另一部的链接，要整部重新加载
 watch(
@@ -328,6 +432,7 @@ watch(
     // 切集时链接会补上采集源，片子没变就不重载
     const api = decodeApiUrl(route.query.api)
     if (String(route.params.id) === openedId && (!api || api === apiUrl.value)) return
+    saveProgress({ upload: true })
     cleanup()
     vod.value = null
     playerMode.value = 'loading'
@@ -385,9 +490,18 @@ watch(
           ref="videoRef"
           :controls="!ownControls"
           playsinline
-          :poster="vod?.vod_pic"
-          @timeupdate="prepareNext"
+          :poster="posterUrl(vod?.vod_pic, 720)"
+          @loadedmetadata="seekStart"
+          @canplay="seekStart"
+          @timeupdate="onTime"
+          @pause="saveProgress({ upload: true })"
+          @error="onVideoError"
         ></video>
+
+        <div v-if="resumedAt && isVideo" class="resumed">
+          已从 {{ clock(resumedAt) }} 接着播
+          <button @click="playFromStart">从头看</button>
+        </div>
 
         <PlayerControls
           v-if="ownControls"
@@ -615,6 +729,24 @@ watch(
 }
 .player-loading p {
   margin: 0;
+}
+/* 放在播放控制条上方 */
+.resumed {
+  position: absolute;
+  left: calc(12px + var(--safe-l));
+  bottom: calc(68px + var(--safe-b));
+  z-index: 3;
+  padding: 7px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.72);
+}
+.resumed button {
+  margin-left: 8px;
+  padding: 4px 0;
+  color: var(--brand);
+  font-weight: 600;
 }
 .spinner {
   width: 34px;

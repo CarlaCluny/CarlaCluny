@@ -94,6 +94,10 @@ testDbConnection();
 ensureAdminPassword(db);
 // 提前备好首页各分类，访客打开不用等采集源
 require('./utils/source').startWarm(db);
+// 给每个用户一个随机 UID
+require('./utils/uid').startUid();
+// 长期没有播放记录的账号自动封禁
+require('./utils/activity').startActivity();
 
 server.listen(PORT, () => {
   console.log(`

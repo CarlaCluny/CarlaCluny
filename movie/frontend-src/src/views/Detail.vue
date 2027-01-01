@@ -4,14 +4,16 @@ import { useRoute, useRouter } from 'vue-router'
 import VodCard from '../components/VodCard.vue'
 import { useSite } from '../stores/site'
 import { useUser } from '../stores/user'
-import { fetchDetail, fetchList, encodeApiUrl, decodeApiUrl } from '../api'
-import { parsePlayUrl, cleanText, typeOf, yearOf, areaOf, remarkBadge, sameVod } from '../utils/data'
+import { fetchDetail, fetchList, preparePlayUrl, encodeApiUrl, decodeApiUrl } from '../api'
+import { parsePlayUrl, cleanText, typeOf, yearOf, areaOf, remarkBadge, sameVod, historyVersion } from '../utils/data'
+import { lastWatched, positionOf, clock } from '../utils/progress'
+import { poster } from '../utils/poster'
 import { prepareHls } from '../utils/hls'
 import { toast } from '../utils/toast'
 
 const route = useRoute()
 const router = useRouter()
-const { load, sources, mainApi } = useSite()
+const { load, sources, mainApi, parsersOf } = useSite()
 const { isLoggedIn, isVip, openAuth } = useUser()
 
 const vod = ref(null)
@@ -38,6 +40,16 @@ const currentEpisodes = computed(() => lines.value[activeLine.value]?.episodes |
 
 const currentKey = computed(() => ({ vod_id: vodId.value, api: activeSource.value }))
 const isFav = computed(() => favorites.value.some((f) => sameVod(f, currentKey.value)))
+
+/** 上次看到的地方；没看过为 null */
+const last = computed(() => (historyVersion.value, lastWatched(currentKey.value)))
+/** 点「播放」会打开的那一集 */
+const resumeEp = computed(() => Math.min(last.value?.ep || 0, Math.max(0, currentEpisodes.value.length - 1)))
+const playText = computed(() => {
+  if (!last.value || !currentEpisodes.value.length) return '立即播放'
+  const { position } = positionOf(currentKey.value, resumeEp.value)
+  return `继续播放 ${currentEpisodes.value[resumeEp.value].name}${position ? ' ' + clock(position) : ''}`
+})
 
 const metaTags = computed(() => {
   if (!vod.value) return []
@@ -91,8 +103,7 @@ async function loadDetail() {
     if (res.success && res.data) {
       vod.value = res.data
       loadRelated(res.data, seq)
-      // 能看的人多半会点播放，先把播放组件下好
-      if (!res.data.vip_locked) prepareHls()
+      if (!res.data.vip_locked) prepare()
     } else {
       failed.value = true
       if (res.message) toast.error(res.message)
@@ -104,6 +115,13 @@ async function loadDetail() {
   } finally {
     if (seq === loadSeq) loading.value = false
   }
+}
+
+/** 能看的人多半会点播放：先下好播放组件，取好要看的那一集的地址 */
+function prepare() {
+  if (lines.value[last.value?.line]) activeLine.value = last.value.line
+  prepareHls()
+  preparePlayUrl(parsersOf(activeSource.value), currentEpisodes.value[resumeEp.value]?.url)
 }
 
 async function loadRelated(data, seq) {
@@ -209,7 +227,7 @@ watch(isVip, () => {
 <template>
   <div class="detail">
     <div class="hero-bg" v-if="vod?.vod_pic">
-      <img :src="vod.vod_pic" alt="" />
+      <img v-bind="poster(vod.vod_pic)" alt="" />
       <span class="veil"></span>
     </div>
 
@@ -233,7 +251,7 @@ watch(isVip, () => {
       <template v-else>
         <section class="head">
           <div class="poster">
-            <img v-if="vod.vod_pic" :src="vod.vod_pic" :alt="vod.vod_name" />
+            <img v-if="vod.vod_pic" v-bind="poster(vod.vod_pic)" :alt="vod.vod_name" />
             <div v-else class="poster-fallback"></div>
             <span v-if="score" class="score">{{ score }}</span>
           </div>
@@ -266,11 +284,11 @@ watch(isVip, () => {
             </dl>
 
             <div class="actions">
-              <button class="btn btn-primary" @click="play(0)">
+              <button class="btn btn-primary" @click="play(resumeEp)">
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
                   <path d="M8 5.5v13l11-6.5-11-6.5Z" />
                 </svg>
-                {{ !locked ? '立即播放' : isLoggedIn ? '填写邀请码观看' : '登录后观看' }}
+                {{ !locked ? playText : isLoggedIn ? '填写邀请码观看' : '登录后观看' }}
               </button>
               <button class="btn btn-ghost" @click="toggleFav">
                 <svg viewBox="0 0 24 24" width="16" height="16" :fill="isFav ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="1.8">
@@ -349,7 +367,7 @@ watch(isVip, () => {
               v-for="(ep, i) in currentEpisodes"
               :key="ep.name + i"
               class="ep"
-              :class="{ locked }"
+              :class="{ locked, last: last && !locked && i === resumeEp }"
               @click="play(i)"
             >
               <svg v-if="locked" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2">
@@ -627,6 +645,10 @@ watch(isVip, () => {
   text-overflow: ellipsis;
   white-space: nowrap;
   transition: all 0.16s;
+}
+.ep.last {
+  color: var(--brand-ink);
+  background: var(--brand-soft);
 }
 .ep.locked {
   color: var(--ink-3);

@@ -58,7 +58,7 @@ async function submit() {
       password.value = ''
     }
   } catch (e) {
-    toast.error(e?.response?.data?.message || e?.message || '操作失败，请稍后再试')
+    toast(e?.response?.data?.message || e?.message || '操作失败，请稍后再试', 'error', e?.code === 'BANNED' ? 8000 : undefined)
   } finally {
     submitting.value = false
   }

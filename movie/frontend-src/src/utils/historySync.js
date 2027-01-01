@@ -1,5 +1,5 @@
 import { authApi, decodeApiUrl } from '../api'
-import { readHistory, writeHistory, sameVod } from './data'
+import { readHistory, writeHistory, sameVod, historyVersion } from './data'
 
 /*
  * 观看记录云同步
@@ -23,6 +23,7 @@ export function normalizeHistory(items) {
         lastEpisode: it.lastEpisode || (it.episodeIndex !== undefined ? `第${episodeIndex + 1}集` : ''),
         lineIndex: Number(it.lineIndex) || 0,
         episodeIndex,
+        ...(Number(it.duration) > 0 ? { position: Number(it.position) || 0, duration: Number(it.duration) } : {}),
         updatedAt: Number(it.updatedAt || it.time) || 0,
         ...(it.syncedBy ? { syncedBy: it.syncedBy } : {})
       }
@@ -48,10 +49,19 @@ async function run(uid) {
 }
 
 let queue = Promise.resolve()
+let latest = null // 最近排上的那次 { uid, version, job }
 
 /** 依次执行，避免连续切集时多个请求互相覆盖；失败时本地记录不受影响 */
 export function syncHistory(uid) {
-  const job = queue.then(() => run(uid))
-  queue = job.catch(() => {})
-  return job
+  // 前一次还没完，本机记录也没变过，就一起等它，不重复请求
+  if (latest?.uid === uid && latest.version === historyVersion.value) return latest.job
+  const mine = { uid, version: historyVersion.value }
+  mine.job = queue
+    .then(() => run(uid))
+    .finally(() => {
+      if (latest === mine) latest = null
+    })
+  latest = mine
+  queue = mine.job.catch(() => {})
+  return mine.job
 }

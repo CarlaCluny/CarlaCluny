@@ -62,7 +62,7 @@ watch(isLoggedIn, refreshHistory)
       </div>
       <div class="who">
         <h1 class="nick">{{ user.nickname || user.username }}</h1>
-        <p class="uid">ID: {{ user.id }} · {{ user.username }}</p>
+        <p class="uid">UID: {{ user.id }} · {{ user.username }}</p>
         <div class="badges">
           <template v-if="inviteOnly">
             <span v-if="isVip" class="badge vip">全部可看</span>

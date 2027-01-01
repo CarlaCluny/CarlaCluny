@@ -230,32 +230,32 @@ function dialFirst(dial, options, readyEvent) {
 function racingAgent(isHttps, options) {
   const agent = isHttps ? new https.Agent(options) : new http.Agent(options);
   const dial = agent.createConnection.bind(agent);
-  const readyEvent = isHttps ? 'secureConnect' : 'connect';
-  let spare = null;
-  let warming = false;
+  const connect = (opts) => dialFirst(dial, opts, isHttps ? 'secureConnect' : 'connect');
+  let ahead = null; // 提前连的那一条，可能还在握手
 
   agent.createConnection = (opts, done) => {
-    const ready = spare;
-    spare = null;
-    if (ready && !ready.destroyed && ready.writable) return ready;
-    dialFirst(dial, opts, readyEvent).then((socket) => done(null, socket), done);
+    const prepared = ahead;
+    ahead = null;
+    Promise.resolve(prepared)
+      .catch(() => null)
+      .then((socket) => (socket && !socket.destroyed && socket.writable ? socket : connect(opts)))
+      .then((socket) => done(null, socket), done);
   };
 
   /** 提前连好一条备着，50 秒没用上就关掉 */
   agent.warm = async (url) => {
-    if (warming || spare || Object.keys(agent.freeSockets).length) return;
+    if (ahead || Object.keys(agent.freeSockets).length) return;
     const servername = net.isIP(url.hostname) ? '' : url.hostname;
-    const target = { ...agent.options, host: url.hostname, port: url.port || (isHttps ? 443 : 80), servername };
-    warming = true;
-    const socket = await dialFirst(dial, target, readyEvent).finally(() => {
-      warming = false;
-    });
-    spare = socket;
-    socket.once('close', () => {
-      if (spare === socket) spare = null;
-    });
+    const job = connect({ ...agent.options, host: url.hostname, port: url.port || (isHttps ? 443 : 80), servername });
+    const forget = () => {
+      if (ahead === job) ahead = null;
+    };
+    ahead = job;
+    job.catch(forget);
+    const socket = await job;
+    socket.once('close', forget);
     setTimeout(() => {
-      if (spare === socket) socket.destroy();
+      if (ahead === job) socket.destroy();
     }, SPARE_KEEP).unref();
   };
   return agent;

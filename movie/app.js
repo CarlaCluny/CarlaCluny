@@ -5,7 +5,7 @@
  *   /admin  → 后台管理接口（JWT + bcrypt 鉴权）
  *   /api    → 前台业务接口（web / search / hot）
  *   /auth   → 前台用户登录注册
- *   /vip    → 会员与卡密
+ *   /vip    → 邀请码与观看权限（后台）
  *   /       → public/ 中的前端构建产物
  */
 require('dotenv').config();
@@ -36,8 +36,8 @@ app.use((req, res, next) => {
 // ---------- 敏感接口限速 ----------
 const { createRateLimiter } = require('./middleware/rateLimit');
 const authLimiter = createRateLimiter({ windowMs: 5 * 60 * 1000, max: 10, message: '尝试过于频繁，请 5 分钟后再试' });
-// 登录 / 注册按 IP 限速，缓解撞库与暴力破解
-app.use(['/auth/login', '/auth/register', '/admin/login'], authLimiter);
+// 登录、注册、填邀请码按 IP 限速，缓解撞库和猜邀请码
+app.use(['/auth/login', '/auth/register', '/auth/redeem', '/auth/invite-check', '/admin/login'], authLimiter);
 
 // ---------- 业务路由 ----------
 const adminRouter = require('./router/admin');

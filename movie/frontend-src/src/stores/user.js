@@ -7,6 +7,7 @@ const state = reactive({
   user: null,
   authOpen: false,
   authMode: 'login',
+  inviteCode: '',
   loading: false
 })
 
@@ -27,7 +28,7 @@ async function login(username, password) {
   setToken(data.token)
   state.user = data.user || null
   state.authOpen = false
-  // 登录接口不带会员状态，补拉一次资料；记录同步失败不影响登录
+  // 登录接口不带观看权限，补拉一次资料；记录同步失败不影响登录
   await fetchProfile()
   syncCloudHistory()
   return data
@@ -46,8 +47,13 @@ async function syncCloudHistory() {
   }
 }
 
-async function register({ username, nickname, password }) {
-  const res = await authApi.register({ username, nickname: nickname || username, password })
+async function register({ username, nickname, password, inviteCode }) {
+  const res = await authApi.register({
+    username,
+    nickname: nickname || username,
+    password,
+    invite_code: inviteCode
+  })
   const data = res.data || {}
   if (!data.success) throw new Error(data.message || '注册失败')
   return data
@@ -67,10 +73,11 @@ async function fetchProfile() {
   }
 }
 
-async function redeem(cardKey) {
-  const res = await authApi.redeem(cardKey)
+/** 已有账号补填邀请码 */
+async function redeem(code) {
+  const res = await authApi.redeem(code)
   const data = res.data || {}
-  if (!data.success) throw new Error(data.message || '兑换失败')
+  if (!data.success) throw new Error(data.message || '邀请码没有生效')
   await fetchProfile()
   return data
 }
@@ -80,8 +87,10 @@ function logout() {
   state.user = null
 }
 
-function openAuth(mode = 'login') {
+/** inviteCode：从邀请链接进来时带上，注册窗口自动填好 */
+function openAuth(mode = 'login', inviteCode = '') {
   state.authMode = mode
+  state.inviteCode = inviteCode
   state.authOpen = true
 }
 
@@ -93,6 +102,7 @@ export function useUser() {
   return {
     userState: state,
     isLoggedIn: computed(() => !!state.token),
+    /** 用过邀请码，能看全部影片（字段沿用旧名） */
     isVip: computed(() => Number(state.user?.is_vip) === 1),
     vipExpire: computed(() => state.user?.vip_expire_time || ''),
     login,

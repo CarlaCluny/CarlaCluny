@@ -49,11 +49,11 @@ const metaTags = computed(() => {
   ].filter(Boolean)
 })
 
-/** 会员专享且当前账号不能看 */
+/** 当前账号还不能看 */
 const locked = computed(() => !!vod.value?.vip_locked)
 
 function unlock() {
-  if (isLoggedIn.value) router.push('/vip')
+  if (isLoggedIn.value) router.push('/invite')
   else openAuth('login')
 }
 
@@ -197,7 +197,7 @@ watch(
   }
 )
 
-// 登录会员账号后重新取一次，拿到播放地址
+// 有观看权限后重新取一次，拿到播放地址
 watch(isVip, () => {
   if (route.name === 'detail' && locked.value) loadDetail()
 })
@@ -267,7 +267,7 @@ watch(isVip, () => {
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
                   <path d="M8 5.5v13l11-6.5-11-6.5Z" />
                 </svg>
-                {{ locked ? '开通会员观看' : '立即播放' }}
+                {{ !locked ? '立即播放' : isLoggedIn ? '填写邀请码观看' : '登录后观看' }}
               </button>
               <button class="btn btn-ghost" @click="toggleFav">
                 <svg viewBox="0 0 24 24" width="16" height="16" :fill="isFav ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="1.8">
@@ -307,10 +307,13 @@ watch(isVip, () => {
 
           <div v-if="locked" class="vip-lock">
             <div>
-              <strong>会员专享</strong>
-              <span>{{ isLoggedIn ? '开通会员后可观看全部选集' : '登录会员账号后可观看全部选集' }}</span>
+              <strong>{{ isLoggedIn ? '还差一个邀请码' : '登录后观看' }}</strong>
+              <span>{{ isLoggedIn ? '填写后永久能看全部影片' : '没有账号请先注册' }}</span>
             </div>
-            <button class="btn btn-primary btn-sm" @click="unlock">{{ isLoggedIn ? '开通会员' : '登录' }}</button>
+            <div class="lock-btns">
+              <button class="btn btn-primary btn-sm" @click="unlock">{{ isLoggedIn ? '填写邀请码' : '登录' }}</button>
+              <button v-if="!isLoggedIn" class="btn btn-ghost btn-sm" @click="openAuth('register')">注册</button>
+            </div>
           </div>
 
           <div v-if="sourceList().length > 1" class="source-tabs">
@@ -639,6 +642,11 @@ watch(isVip, () => {
   background: var(--brand-soft);
   color: var(--brand-ink);
   font-size: 13px;
+}
+.lock-btns {
+  display: flex;
+  gap: 8px;
+  flex: none;
 }
 .vip-lock strong {
   display: block;

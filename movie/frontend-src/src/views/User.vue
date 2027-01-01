@@ -9,7 +9,7 @@ import { toast } from '../utils/toast'
 
 const router = useRouter()
 const { isLoggedIn, isVip, vipExpire, userState, openAuth, logout, fetchProfile, syncCloudHistory } = useUser()
-const { vipEnabled } = useSite()
+const { inviteOnly } = useSite()
 
 const favorites = ref([])
 const historyCount = ref(0)
@@ -64,13 +64,15 @@ watch(isLoggedIn, refreshHistory)
         <h1 class="nick">{{ user.nickname || user.username }}</h1>
         <p class="uid">ID: {{ user.id }} · {{ user.username }}</p>
         <div class="badges">
-          <span v-if="isVip" class="badge vip">会员</span>
-          <span v-else class="badge">普通用户</span>
-          <span v-if="isVip && vipExpire" class="badge date">到期 {{ String(vipExpire).slice(0, 10) }}</span>
+          <template v-if="inviteOnly">
+            <span v-if="isVip" class="badge vip">全部可看</span>
+            <span v-else class="badge">未填邀请码</span>
+          </template>
+          <span v-if="isVip && vipExpire" class="badge date">到 {{ String(vipExpire).slice(0, 10) }}</span>
         </div>
       </div>
-      <button v-if="vipEnabled" class="btn btn-primary btn-sm up" @click="router.push('/vip')">
-        {{ isVip ? '续费会员' : '开通会员' }}
+      <button v-if="inviteOnly && !isVip" class="btn btn-primary btn-sm up" @click="router.push('/invite')">
+        填写邀请码
       </button>
     </section>
 
@@ -81,7 +83,7 @@ watch(isLoggedIn, refreshHistory)
         </svg>
       </span>
       <h1>登录后体验更完整</h1>
-      <p>跨设备同步观看进度、收藏想看的番、兑换会员</p>
+      <p>跨设备同步观看进度、收藏想看的番</p>
       <div class="guest-actions">
         <button class="btn btn-primary" @click="openAuth('login')">登录</button>
         <button class="btn btn-ghost" @click="openAuth('register')">注册账号</button>
@@ -97,9 +99,9 @@ watch(isLoggedIn, refreshHistory)
         <strong>{{ favorites.length }}</strong>
         <span>我的收藏</span>
       </button>
-      <button class="stat" @click="vipEnabled ? router.push('/vip') : null">
-        <strong>{{ isVip ? 'VIP' : '—' }}</strong>
-        <span>会员状态</span>
+      <button v-if="inviteOnly" class="stat" @click="router.push('/invite')">
+        <strong>{{ isVip ? '全部' : '—' }}</strong>
+        <span>可看影片</span>
       </button>
     </section>
 
@@ -127,13 +129,13 @@ watch(isLoggedIn, refreshHistory)
         <span class="count">{{ favorites.length }}</span>
       </button>
 
-      <button v-if="vipEnabled" class="menu-item" @click="router.push('/vip')">
+      <button v-if="inviteOnly && !isVip" class="menu-item" @click="router.push('/invite')">
         <span class="ico gold">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8">
             <path d="m12 3 2.6 5.6 6.1.8-4.5 4.2 1.1 6-5.3-3-5.3 3 1.1-6L3.3 9.4l6.1-.8L12 3Z" stroke-linejoin="round" />
           </svg>
         </span>
-        <span class="txt">会员中心</span>
+        <span class="txt">填写邀请码</span>
         <svg class="arrow" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
           <path d="m10 6 6 6-6 6" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
@@ -280,7 +282,8 @@ html[data-theme="dark"] .profile {
 
 .stats {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
   gap: 12px;
   margin: 18px 0;
 }
@@ -300,6 +303,7 @@ html[data-theme="dark"] .profile {
 }
 .stat strong {
   font-size: 20px;
+  line-height: 26px;
   font-weight: 900;
   color: var(--brand-ink);
 }

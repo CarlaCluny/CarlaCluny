@@ -118,7 +118,7 @@ router.post('/detail', async (req, res) => {
 });
 
 // ---------- 播放地址二次解析 ----------
-// 计费解析每次都花钱：会员专享时只给会员用，并按账号限速，防止被脚本刷光次数
+// 计费解析每次都花钱：只给能看的账号用，并按账号限速，防止被脚本刷光次数
 const paidLimiter = createRateLimiter({
   windowMs: 60 * 1000,
   max: 20,
@@ -132,7 +132,7 @@ async function guardPaidParser(req, res, next) {
     if (!isPaidParser(parser)) return next();
     const member = await canWatchVip(req);
     if (!member && (await isVipSource(parser))) {
-      return res.json({ success: false, message: '本片为会员专享，开通会员后即可观看' });
+      return res.json({ success: false, message: '请登录后观看，没有账号先用邀请码注册' });
     }
     if (member) req.paidUser = req.headers.authorization;
     paidLimiter(req, res, next);

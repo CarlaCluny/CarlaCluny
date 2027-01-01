@@ -65,6 +65,8 @@ export function useSite() {
     categories: computed(() => state.hotDb.categories || []),
     mainApi: computed(() => state.hotDb.apiUrl || ''),
     sources: computed(() => state.sources || []),
-    vipEnabled: computed(() => state.info.vip_switch === 'yes')
+    /** 邀请码模式：注册要邀请码，用过邀请码的账号才能看 */
+    inviteOnly: computed(() => state.info.vip_switch === 'yes'),
+    inviteUrl: computed(() => String(state.info.vip_url || '').trim())
   }
 }

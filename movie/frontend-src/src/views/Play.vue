@@ -316,11 +316,11 @@ async function openFromRoute() {
 }
 
 function unlock() {
-  if (isLoggedIn.value) router.push('/vip')
+  if (isLoggedIn.value) router.push('/invite')
   else openAuth('login')
 }
 
-// 登录会员账号后重新取播放地址
+// 有观看权限后重新取播放地址
 watch(isVip, () => {
   if (route.name === 'play' && vod.value?.vip_locked) openFromRoute()
 })
@@ -430,10 +430,11 @@ watch(
             <rect x="5" y="11" width="14" height="9" rx="2" />
             <path d="M8 11V8a4 4 0 0 1 8 0v3" stroke-linecap="round" />
           </svg>
-          <p>{{ isLoggedIn ? '本片为会员专享，开通会员后即可观看' : '本片为会员专享，请登录会员账号观看' }}</p>
+          <p>{{ isLoggedIn ? '填写邀请码后就能观看' : '登录后就能观看，没有账号先用邀请码注册' }}</p>
           <div class="fail-actions">
             <button v-if="!isLoggedIn" class="btn btn-primary btn-sm" @click="unlock">登录</button>
-            <button class="btn btn-sm" :class="isLoggedIn ? 'btn-primary' : 'btn-line'" @click="router.push('/vip')">开通会员</button>
+            <button v-if="isLoggedIn" class="btn btn-primary btn-sm" @click="unlock">填写邀请码</button>
+            <button v-else class="btn btn-line btn-sm" @click="openAuth('register')">注册</button>
           </div>
         </div>
 

@@ -7,8 +7,8 @@ import { toggleTheme, currentTheme } from '../utils/theme'
 
 const router = useRouter()
 const route = useRoute()
-const { site, categories, title, logo, vipEnabled } = useSite()
-const { isLoggedIn, userState, openAuth } = useUser()
+const { site, categories, title, logo, inviteOnly } = useSite()
+const { isLoggedIn, isVip, userState, openAuth } = useUser()
 
 const keyword = ref('')
 const scrolled = ref(false)
@@ -97,8 +97,8 @@ onUnmounted(() => window.removeEventListener('scroll', onScroll))
           :class="{ on: route.name === 'history' }"
           >观看记录</router-link
         >
-        <router-link v-if="vipEnabled" to="/vip" class="nav-item vip" :class="{ on: route.name === 'vip' }"
-          >会员</router-link
+        <router-link v-if="inviteOnly && !isVip && (!isLoggedIn || userState.user)" to="/invite" class="nav-item vip" :class="{ on: route.name === 'invite' }"
+          >邀请码</router-link
         >
       </nav>
 

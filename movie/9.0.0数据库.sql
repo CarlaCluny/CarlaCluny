@@ -33,9 +33,9 @@ INSERT INTO `admin_users` (`id`, `username`, `password`, `created_at`, `updated_
 
 -- 导出  表 movie.card_keys 结构
 CREATE TABLE IF NOT EXISTS `card_keys` (
-  `id` int(11) NOT NULL AUTO_INCREMENT COMMENT '卡密ID',
-  `card_key` varchar(32) COLLATE utf8mb4_general_ci NOT NULL COMMENT '卡密码',
-  `days` int(11) NOT NULL COMMENT '有效天数',
+  `id` int(11) NOT NULL AUTO_INCREMENT COMMENT '邀请码ID',
+  `card_key` varchar(32) COLLATE utf8mb4_general_ci NOT NULL COMMENT '邀请码',
+  `days` int(11) NOT NULL COMMENT '有效天数(0:永久)',
   `status` tinyint(1) NOT NULL DEFAULT '0' COMMENT '状态(0:未使用 1:已使用)',
   `used_by` int(11) DEFAULT NULL COMMENT '使用者用户ID',
   `used_at` datetime DEFAULT NULL COMMENT '使用时间',
@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS `card_keys` (
   KEY `idx_status` (`status`),
   KEY `idx_used_by` (`used_by`),
   CONSTRAINT `card_keys_ibfk_1` FOREIGN KEY (`used_by`) REFERENCES `users` (`id`) ON DELETE SET NULL
-) ENGINE=InnoDB AUTO_INCREMENT=159 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='会员卡密表';
+) ENGINE=InnoDB AUTO_INCREMENT=159 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='邀请码表';
 
 -- 正在导出表  movie.card_keys 的数据：~0 rows (大约)
 

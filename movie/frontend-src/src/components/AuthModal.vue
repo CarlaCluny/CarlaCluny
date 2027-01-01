@@ -1,26 +1,33 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
 import { useUser } from '../stores/user'
+import { useSite } from '../stores/site'
 import { toast } from '../utils/toast'
 
 const { userState, login, register, closeAuth } = useUser()
+const { inviteOnly, inviteUrl } = useSite()
 
 const mode = ref('login')
 const username = ref('')
 const nickname = ref('')
 const password = ref('')
+const inviteCode = ref('')
 const agree = ref(true)
 const submitting = ref(false)
 
 const isLogin = computed(() => mode.value === 'login')
 
 watch(
-  () => userState.authMode,
-  (m) => {
-    if (m) mode.value = m
+  () => userState.authOpen,
+  (open) => {
+    if (!open) return
+    mode.value = userState.authMode
+    if (userState.inviteCode) inviteCode.value = userState.inviteCode
   },
   { immediate: true }
 )
+/** 从邀请链接进来的，邀请码不用再填 */
+const invited = computed(() => !!userState.inviteCode && inviteCode.value === userState.inviteCode)
 
 function switchMode(m) {
   mode.value = m
@@ -30,6 +37,8 @@ function switchMode(m) {
 async function submit() {
   const u = username.value.trim()
   if (!u || !password.value) return toast.warn('请把用户名和密码填完整')
+  const code = inviteCode.value.trim()
+  if (!isLogin.value && inviteOnly.value && !code) return toast.warn('请填写邀请码')
   if (!agree.value) return toast.warn('请先同意用户协议')
   submitting.value = true
   try {
@@ -37,7 +46,8 @@ async function submit() {
       await login(u, password.value)
       toast.success('登录成功')
     } else {
-      await register({ username: u, nickname: nickname.value.trim() || u, password: password.value })
+      await register({ username: u, nickname: nickname.value.trim() || u, password: password.value, inviteCode: code })
+      inviteCode.value = ''
       try {
         await login(u, password.value)
         toast.success('注册成功，已自动登录')
@@ -73,7 +83,7 @@ async function submit() {
               </svg>
             </span>
             <h2>{{ isLogin ? '欢迎回来' : '加入追番' }}</h2>
-            <p>{{ isLogin ? '登录后可跨设备同步观看记录' : '注册一个账号，收藏和进度都丢不了' }}</p>
+            <p>{{ isLogin ? '登录后可跨设备同步观看记录' : invited ? '你收到了邀请，设好用户名和密码就能看' : inviteOnly ? '凭邀请码注册，注册后全部影片都能看' : '注册一个账号，收藏和进度都丢不了' }}</p>
           </div>
 
           <div class="tabs">
@@ -82,6 +92,14 @@ async function submit() {
           </div>
 
           <form @submit.prevent="submit">
+            <label v-if="!isLogin && inviteOnly" class="field invite-field">
+              <span>
+                邀请码
+                <em v-if="invited">已自动填好</em>
+                <a v-else-if="inviteUrl" :href="inviteUrl" target="_blank" rel="noopener">获取邀请码</a>
+              </span>
+              <input v-model="inviteCode" type="text" autocomplete="off" autocapitalize="off" placeholder="一个邀请码只能注册一个账号" />
+            </label>
             <label class="field">
               <span>用户名</span>
               <input v-model="username" type="text" autocomplete="username" placeholder="字母、数字或下划线" />
@@ -120,14 +138,16 @@ async function submit() {
   position: fixed;
   inset: 0;
   z-index: 150;
-  display: grid;
-  place-items: center;
+  display: flex;
   padding: 20px;
+  overflow-y: auto; /* 小屏手机放不下时可以滚动 */
+  overscroll-behavior: contain;
   background: rgba(12, 12, 16, 0.5);
   backdrop-filter: blur(4px);
 }
 .box {
   position: relative;
+  margin: auto;
   width: min(420px, 100%);
   padding: 28px 26px 24px;
   border-radius: 24px;
@@ -208,6 +228,18 @@ async function submit() {
   font-weight: 700;
   color: var(--ink-2);
   margin-bottom: 7px;
+}
+.invite-field em {
+  float: right;
+  font-style: normal;
+  font-weight: 600;
+  color: var(--brand-ink);
+}
+.invite-field a {
+  float: right;
+  font-weight: 600;
+  color: var(--brand-ink);
+  text-decoration: underline;
 }
 .field input {
   width: 100%;

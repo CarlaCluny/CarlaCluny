@@ -233,7 +233,8 @@ async function playDirect(url, resolved = false, type = '') {
       if (Hls && Hls.isSupported()) {
         playerMode.value = 'hls'
         await nextTick()
-        hlsInstance = new Hls(startAt ? { ...HLS_OPTIONS, startPosition: startAt } : HLS_OPTIONS)
+        // 没转完的视频清单没有结束标记，播放组件会当成直播从最新处播，所以总要写明从哪开始
+        hlsInstance = new Hls({ ...HLS_OPTIONS, startPosition: startAt })
         hlsInstance.attachMedia(videoRef.value)
         hlsInstance.loadSource(url)
         hlsInstance.on(Hls.Events.MANIFEST_PARSED, () => {

@@ -197,7 +197,7 @@ const test = (vod) =>
     watchSaving() // 试播会转存第一集，更新一下已存的集数
     if (!data.success) throw new Error([`「${vod.name}」放不了：${data.message}`, data.detail].filter(Boolean).join('\n'))
     const way = data.direct ? '直接连夸克，不占服务器带宽' : '由服务器转发'
-    say([`「${vod.name}」可以播放，${way}`, data.detail && `用时：${data.detail}`].filter(Boolean).join('\n'), false, 10000)
+    say([`「${vod.name}」可以播放，${way}`, data.detail].filter(Boolean).join('\n'), false, 20000)
   })
 
 /* ---------------- 提前转存 ---------------- */

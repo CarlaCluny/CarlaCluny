@@ -321,10 +321,12 @@ async function transcoded(fid, jar) {
       .map(({ video_info: v, ...item }) => ({
         url: v.url,
         height: Math.min(Number(v.height) || 0, Number(v.width) || 0),
+        duration: Number(v.duration) || 0,
+        finish: v.finish,
         common: !/hevc|h\.?265|av1|dolby|dvh/i.test(`${v.codec} ${item.resolution} ${item.video_func_type}`)
       }));
-    // 先要所有浏览器都能放的编码，再挑 1080p 以内最清楚的
-    ready.sort((a, b) => b.common - a.common || (a.height > 1080) - (b.height > 1080) || b.height - a.height);
+    // 先要所有浏览器都能放的编码，再要已经转完的，最后挑 1080p 以内最清楚的
+    ready.sort((a, b) => b.common - a.common || (a.finish === false) - (b.finish === false) || (a.height > 1080) - (b.height > 1080) || b.height - a.height);
     if (ready.length) return ready[0];
     notes.push(playNote(list));
   }

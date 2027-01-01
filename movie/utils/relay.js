@@ -71,6 +71,37 @@ async function readText(stream) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
+const clock = (s) => `${Math.floor(Math.round(s) / 60)} 分 ${Math.round(s) % 60} 秒`;
+
+/** 试播时看一下视频本身：什么格式、多长、转完没有。这些对不上时，拖进度条会和画面错开 */
+async function describe(address) {
+  const parts = [`${address.type}${address.height ? ` ${address.height}p` : ''}`];
+  if (address.duration) parts.push(`夸克说长 ${clock(address.duration)}`);
+  if (address.finish !== undefined) parts.push(`finish=${address.finish}`);
+  const load = (url, range) => fetchVideo(url, address, range);
+  try {
+    if (address.type === 'm3u8') {
+      let text = await readText((await load(address.url)).data);
+      const [, child] = /#EXT-X-STREAM-INF[^\n]*\n\s*([^#\s]\S*)/.exec(text) || [];
+      if (child) text = await readText((await load(new URL(child, address.url).href)).data);
+      const length = [...text.matchAll(/#EXTINF:([\d.]+)/g)].reduce((sum, m) => sum + Number(m[1]), 0);
+      parts.push(`实际有 ${clock(length)}`, text.includes('#EXT-X-ENDLIST') ? '已转完' : '还没转完，拖到后面会不准');
+    } else {
+      const { data } = await load(address.url, 'bytes=0-262143');
+      let head = Buffer.alloc(0);
+      for await (const chunk of data) {
+        head = Buffer.concat([head, chunk]);
+        if (head.length >= 262144) break; // 不支持只取一段的会把整个文件发来
+      }
+      if (head.includes('mvex')) parts.push(head.includes('sidx') ? '分段，有索引' : '分段，没有索引');
+      else parts.push(head.includes('moov') ? '索引在开头' : '开头没有索引');
+    }
+  } catch (e) {
+    parts.push('服务器没能打开视频看一眼');
+  }
+  return `视频：${parts.join('，')}`;
+}
+
 /**
  * 播放页要一集的地址 → { success, url, type, direct, age, message }
  * direct 表示浏览器直接连夸克；relay 为真表示直接连没成功，要求走服务器转发；detail 为真时把真实原因说出来（给站长看）
@@ -81,12 +112,13 @@ async function resolveOwn({ movieUrl, fresh = false, relay = false, viewer, orig
     if (!ep) return { success: false, message: '这一集已经下架了' };
     const address = await getAddress(ep, { fresh, origin });
     const { settings } = await readAccount();
+    const note = detail ? `用时：${address.steps}\n${await describe(address)}` : undefined;
     if (address.direct && !relay && settings.mode !== 'relay') {
-      return { success: true, url: address.url, type: address.type, direct: true, age: Math.floor((Date.now() - address.at) / 1000), message: '获取成功', detail: detail ? address.steps : undefined };
+      return { success: true, url: address.url, type: address.type, direct: true, age: Math.floor((Date.now() - address.at) / 1000), message: '获取成功', detail: note };
     }
     const who = sign(String(viewer)).slice(0, 12);
     if (!hasRoom(who, settings.relayMax)) return { success: false, message: '现在看的人太多了，请过一会儿再试' };
-    return { success: true, url: relayUrl(ep, who, address.type), type: address.type, message: '获取成功', detail: detail ? address.steps : undefined };
+    return { success: true, url: relayUrl(ep, who, address.type), type: address.type, message: '获取成功', detail: note };
   } catch (e) {
     console.error('[own] 没拿到播放地址:', e.message);
     if (e.name !== 'QuarkError') return { success: false, message: '没拿到播放地址，请稍后再试' };

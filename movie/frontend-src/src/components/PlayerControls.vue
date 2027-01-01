@@ -83,8 +83,12 @@ function sync() {
   total.value = v.duration
   if (!dragging.value) now.value = v.currentTime
   waiting.value = !v.paused && v.readyState < 3
-  const b = v.buffered
-  buffered.value = seekable.value && b.length ? (b.end(b.length - 1) / total.value) * 100 : 0
+  // 拖动后会有好几段已加载的，只显示正在看的这一段
+  let end = 0
+  for (let i = 0; i < v.buffered.length; i++) {
+    if (v.buffered.start(i) <= v.currentTime + 0.5 && v.buffered.end(i) > v.currentTime) end = v.buffered.end(i)
+  }
+  buffered.value = seekable.value ? (end / total.value) * 100 : 0
 }
 function onPlayState() {
   sync()
@@ -98,6 +102,7 @@ const watched = {
   waiting: sync,
   playing: sync,
   canplay: sync,
+  seeking: sync, // 拖完马上显示在加载
   seeked: sync,
   play: onPlayState,
   pause: onPlayState,

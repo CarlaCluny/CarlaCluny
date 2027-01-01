@@ -1,5 +1,11 @@
 import { ref } from 'vue'
 
+/** 自有资源在前后端之间的采集源代号，它没有接口地址 */
+export const OWN_SOURCE = 'own'
+
+/** 选集名字长（多季、合集）时按钮要宽一点，否则只看得到开头，分不清是哪一集 */
+export const hasLongNames = (episodes) => episodes.some((ep) => ep.name.length > 6)
+
 /* 站点配置里的几段文本都是自定义格式，统一在这里解析 */
 
 /** 轮播：每行 name,info,img,url */

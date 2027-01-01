@@ -13,13 +13,14 @@ const { safeRequest } = require('../utils/urlGuard');
 const { sanitizeVod } = require('../utils/sanitize');
 const { toCards } = require('../utils/cards');
 const { isVipSource, canWatchVip, lockVod } = require('../utils/vip');
+const own = require('../utils/own');
+const { resolveOwn } = require('../utils/relay');
 const { isPaidParser, resolvePaid, warmPaid } = require('../utils/parser');
-const { getList, getVod } = require('../utils/source');
+const { getList, getVod, searchUrl } = require('../utils/source');
 const { createRateLimiter } = require('../middleware/rateLimit');
 
 const router = express.Router();
 
-const API_QUERY = process.env.API_QUERY || '?ac=detail';
 const DANMAKU_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36';
 
@@ -67,14 +68,9 @@ router.post('/search', async (req, res) => {
     return res.json({ success: false, message: '搜索失败，请稍后再试', data: [] });
   }
   try {
-    const url =
-      String(base) +
-      API_QUERY +
-      '&wd=' +
-      encodeURIComponent(keyword || '') +
-      '&pg=' +
-      encodeURIComponent(page);
-    const result = await getList(String(base), url);
+    const result = own.isOwn(base)
+      ? await own.list({ keyword: keyword || '', page })
+      : await getList(String(base), searchUrl(String(base), keyword, page));
     if (!result.list.length) logEmpty(result.msg);
     const found = result.list.length > 0;
     const reply = { success: found, message: found ? '搜索成功' : '啊欧，没有找到相关数据' };
@@ -99,14 +95,15 @@ router.post('/detail', async (req, res) => {
     return res.json({ success: false, message: '获取信息失败', data: [] });
   }
   try {
-    const { vod, msg } = await getVod(String(base), ids === undefined ? '' : String(ids));
+    const id = ids === undefined ? '' : String(ids);
+    const { vod, msg } = own.isOwn(base) ? await own.getOwnVod(id) : await getVod(String(base), id);
     if (!vod) {
       logEmpty(msg);
       return res.json({ success: false, message: '啊欧，没有找到相关的数据', data: [] });
     }
     const locked = (await isVipSource(base)) && !(await canWatchVip(req));
     res.json({ success: true, data: sanitizeVod(locked ? lockVod(vod, true) : vod) });
-    if (!locked) warmPaid();
+    if (!locked && !own.isOwn(base)) warmPaid();
   } catch (err) {
     console.error('[search] 获取详情失败:', err.message);
     res.json({
@@ -118,7 +115,7 @@ router.post('/detail', async (req, res) => {
 });
 
 // ---------- 播放地址二次解析 ----------
-// 计费解析每次都花钱：只给能看的账号用，并按账号限速，防止被脚本刷光次数
+// 计费解析每次都花钱，自有资源用的是站长的夸克账号：只给能看的账号用，并按账号限速，防止被脚本刷
 const paidLimiter = createRateLimiter({
   windowMs: 60 * 1000,
   max: 20,
@@ -132,7 +129,7 @@ const aheadLimiter = createRateLimiter({ windowMs: 60 * 1000, max: 12, keyOf: (r
 async function guardPaidParser(req, res, next) {
   try {
     const parser = decodeApiUrl((req.body || {}).jsonUrl);
-    if (!isPaidParser(parser)) return next();
+    if (!isPaidParser(parser) && !own.isOwn(parser)) return next();
     const member = await canWatchVip(req);
     if (!member && (await isVipSource(parser))) {
       return res.json({ success: false, message: '请登录后观看，没有账号先用邀请码注册' });
@@ -152,6 +149,11 @@ router.post('/json', guardPaidParser, async (req, res) => {
     return res.json({ success: false, message: '解析失败，请联系管理员' });
   }
   try {
+    if (own.isOwn(parser)) {
+      const { fresh, relay } = req.body;
+      const origin = `${req.protocol}://${req.get('host')}`;
+      return res.json(await resolveOwn({ movieUrl, fresh: fresh === true, relay: relay === true, viewer: req.paidUser || req.ip, origin }));
+    }
     if (isPaidParser(parser)) return res.json(await resolvePaid(parser, movieUrl, req.body.fresh === true));
     const url = String(parser) + (movieUrl === undefined || movieUrl === null ? '' : String(movieUrl));
     const response = await safeRequest(url, { timeout: 15000, reuse: true });

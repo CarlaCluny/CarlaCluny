@@ -5,7 +5,7 @@ import VodCard from '../components/VodCard.vue'
 import { useSite } from '../stores/site'
 import { useUser } from '../stores/user'
 import { fetchDetail, fetchList, preparePlayUrl, encodeApiUrl, decodeApiUrl } from '../api'
-import { parsePlayUrl, cleanText, typeOf, yearOf, areaOf, remarkBadge, sameVod, historyVersion } from '../utils/data'
+import { hasLongNames, parsePlayUrl, cleanText, typeOf, yearOf, areaOf, remarkBadge, sameVod, historyVersion } from '../utils/data'
 import { lastWatched, positionOf, clock } from '../utils/progress'
 import { poster } from '../utils/poster'
 import { prepareHls } from '../utils/hls'
@@ -362,7 +362,7 @@ watch(isVip, () => {
             </button>
           </div>
 
-          <div v-if="currentEpisodes.length" class="episodes">
+          <div v-if="currentEpisodes.length" class="episodes" :class="{ wide: hasLongNames(currentEpisodes) }">
             <button
               v-for="(ep, i) in currentEpisodes"
               :key="ep.name + i"
@@ -677,6 +677,13 @@ watch(isVip, () => {
   display: block;
   margin-bottom: 2px;
   font-size: 14.5px;
+}
+.episodes.wide {
+  grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
+}
+.wide .ep {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .ep:hover {
   color: #2a1c00;

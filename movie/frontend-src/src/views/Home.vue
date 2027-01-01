@@ -5,13 +5,13 @@ import HeroCarousel from '../components/HeroCarousel.vue'
 import VodCard from '../components/VodCard.vue'
 import { useSite } from '../stores/site'
 import { fetchList, encodeApiUrl } from '../api'
-import { remarkBadge, cleanText } from '../utils/data'
+import { OWN_SOURCE, remarkBadge, cleanText } from '../utils/data'
 import { poster } from '../utils/poster'
 import { toast } from '../utils/toast'
 
 const router = useRouter()
 const route = useRoute()
-const { site, load, carousel, categories, mainApi, notice } = useSite()
+const { site, load, carousel, categories, mainApi, apiOf, ownTitle, notice } = useSite()
 
 const activeType = ref('')
 const activeName = ref('')
@@ -21,6 +21,9 @@ const page = ref(1)
 const noMore = ref(false)
 const secondRow = ref([])
 const secondName = ref('')
+const ownRow = ref([])
+/** 当前分类的影片来自哪个源 */
+const listApi = computed(() => apiOf(activeType.value))
 
 const PAGE_SIZE_HINT = 24
 
@@ -30,7 +33,7 @@ const slides = computed(() => {
     name: v.vod_name,
     info: cleanText(v.vod_blurb).slice(0, 120),
     img: v.vod_pic,
-    url: `${location.origin}${location.pathname}#/detail/${v.vod_id || v.id}?api=${encodeApiUrl(mainApi.value)}`
+    url: `${location.origin}${location.pathname}#/detail/${v.vod_id || v.id}?api=${encodeApiUrl(listApi.value)}`
   }))
 })
 
@@ -46,7 +49,7 @@ const hotPicks = computed(() =>
 let loadSeq = 0
 
 async function loadPage(reset = false) {
-  if (!mainApi.value) return
+  if (!listApi.value) return
   // 换分类时不等上一个加载完，旧结果作废
   if (loading.value && !reset) return
   const seq = ++loadSeq
@@ -58,7 +61,7 @@ async function loadPage(reset = false) {
   if (noMore.value) return
   loading.value = true
   try {
-    const res = await fetchList({ apiUrl: mainApi.value, type: activeType.value, page: page.value })
+    const res = await fetchList({ apiUrl: listApi.value, type: activeType.value, page: page.value })
     if (seq !== loadSeq) return
     if (!res.success) throw new Error(res.message)
     const rows = Array.isArray(res.data) ? res.data : []
@@ -78,7 +81,7 @@ async function loadPage(reset = false) {
 }
 
 async function loadSecondRow() {
-  const cat = (categories.value || []).find((c) => c.type !== activeType.value)
+  const cat = (categories.value || []).find((c) => c.type !== activeType.value && c.type !== OWN_SOURCE)
   if (!cat || !mainApi.value) return
   try {
     const res = await fetchList({ apiUrl: mainApi.value, type: cat.type, page: 1 })
@@ -88,6 +91,12 @@ async function loadSecondRow() {
   } catch (e) {
     /* 次要板块失败静默 */
   }
+}
+
+async function loadOwnRow() {
+  if (!ownTitle.value) return
+  const res = await fetchList({ apiUrl: OWN_SOURCE }).catch(() => null)
+  ownRow.value = (res?.data || []).slice(0, 12)
 }
 
 function pickCategory(cat, force = false) {
@@ -102,7 +111,7 @@ function openDetail(vod) {
   router.push({
     name: 'detail',
     params: { id: vod.vod_id || vod.id },
-    query: { api: encodeApiUrl(mainApi.value) }
+    query: { api: encodeApiUrl(listApi.value) }
   })
 }
 
@@ -117,12 +126,14 @@ onMounted(async () => {
     toast.error('站点信息加载失败，请刷新重试')
     return
   }
-  if (categories.value.length) {
-    pickCategory(categories.value[0], true)
+  const first = categories.value[0]
+  if (first && first.type !== OWN_SOURCE) {
+    pickCategory(first, true)
   } else {
     loadPage(true)
   }
   loadSecondRow()
+  loadOwnRow()
 })
 
 watch(
@@ -159,6 +170,21 @@ watch(
           </span>
         </button>
       </aside>
+    </section>
+
+    <section class="section" v-if="ownRow.length && activeType !== OWN_SOURCE">
+      <div class="section-head">
+        <h2 class="section-title">{{ ownTitle }}</h2>
+        <button class="section-more" @click="router.push({ name: 'list', query: { type: OWN_SOURCE, name: ownTitle } })">
+          更多
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="m9 6 6 6-6 6" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </button>
+      </div>
+      <div class="row">
+        <VodCard v-for="v in ownRow" :key="'own' + v.vod_id" :vod="v" :api="OWN_SOURCE" />
+      </div>
     </section>
 
     <div class="chips" v-if="categories.length">
@@ -202,7 +228,7 @@ watch(
       </div>
 
       <div v-else class="grid">
-        <VodCard v-for="v in list" :key="v.vod_id || v.vod_name" :vod="v" :api="mainApi" />
+        <VodCard v-for="v in list" :key="v.vod_id || v.vod_name" :vod="v" :api="listApi" />
       </div>
 
       <div v-if="list.length" class="more-wrap">

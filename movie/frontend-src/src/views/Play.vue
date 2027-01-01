@@ -5,7 +5,7 @@ import { fetchDetail, encodeApiUrl, decodeApiUrl, resolvePlayUrl, preparePlayUrl
 import { loadHls, prepareHls, HLS_OPTIONS } from '../utils/hls'
 import { useSite } from '../stores/site'
 import { useUser } from '../stores/user'
-import { parsePlayUrl, saveHistory, cleanText, isDirect } from '../utils/data'
+import { OWN_SOURCE, hasLongNames, parsePlayUrl, saveHistory, cleanText, isDirect } from '../utils/data'
 import { toCloud } from '../utils/historySync'
 import { positionOf, savePosition, clock } from '../utils/progress'
 import { posterUrl } from '../utils/poster'
@@ -54,6 +54,8 @@ let playSeq = 0 // 每次清场加一，作废还没返回的解析
 let guardTimer = null
 let iframeTimer = null
 let urlAt = 0 // 播放地址是什么时候从解析接口取到的，直链为 0
+let directNow = false // 自有资源正在直接连夸克播
+let relayOnly = false // 直接连没成功过，这次打开页面后都走服务器转发
 
 const lines = computed(() => parsePlayUrl(vod.value?.vod_play_url))
 const episodes = computed(() => lines.value[lineIndex.value]?.episodes || [])
@@ -200,6 +202,11 @@ function reopen() {
 /** 播不下去了：播放地址有时效，取到超过一分钟的先自动换新的 */
 function broken(message) {
   if (urlAt && Date.now() - urlAt > 60000) return reopen()
+  // 解码错误换条路也没用，其他的改走服务器再试一次
+  if (directNow && videoRef.value?.error?.code !== 3) {
+    relayOnly = true
+    return reopen()
+  }
   fail(message)
 }
 function onVideoError() {
@@ -214,12 +221,12 @@ function startGuard() {
   }, 25000)
 }
 
-/** 直接播一个确定的播放地址；resolved 表示来自解析接口，一定是视频流，没有后缀也不走网页框架 */
-async function playDirect(url, resolved = false) {
+/** 直接播一个确定的播放地址；resolved 表示来自解析接口，一定是视频流，没有后缀也不走网页框架；type 是接口说明的格式 */
+async function playDirect(url, resolved = false, type = '') {
   if (!url) return fail('这一集没有播放地址')
   const seq = playSeq
 
-  if (/\.m3u8(\?|$)/i.test(url) || (resolved && /m3u8/i.test(url))) {
+  if (type ? type === 'm3u8' : /\.m3u8(\?|$)/i.test(url) || (resolved && /m3u8/i.test(url))) {
     try {
       const Hls = await loadHls()
       if (seq !== playSeq) return
@@ -284,6 +291,7 @@ async function setupPlayer({ fresh = false, at = 0 } = {}) {
   cleanup()
   const seq = playSeq
   urlAt = 0
+  directNow = false
   if (vod.value?.vip_locked) {
     playerMode.value = 'locked'
     return
@@ -320,12 +328,13 @@ async function setupPlayer({ fresh = false, at = 0 } = {}) {
   if (jsonParsers.value.length) waitMsg.value = '正在获取播放地址，请稍等…'
   for (const parser of jsonParsers.value) {
     try {
-      const res = await resolvePlayUrl({ parser, movieUrl: url, fresh })
+      const res = await resolvePlayUrl({ parser, movieUrl: url, fresh, relay: relayOnly && parser === OWN_SOURCE })
       // 解析要等几秒，期间换了集或离开页面就不再播旧的
       if (seq !== playSeq) return
       if (res.success && res.url) {
         urlAt = res.at
-        return playDirect(res.url, true)
+        directNow = !!res.direct
+        return playDirect(res.url, true, res.type)
       }
       reason = res.message || reason
     } catch (e) {
@@ -595,7 +604,7 @@ watch(
           {{ l.name }}<em>{{ l.episodes.length }}集</em>
         </button>
       </div>
-      <div class="episodes">
+      <div class="episodes" :class="{ wide: hasLongNames(episodes) }">
         <button
           v-for="(ep, i) in episodes"
           :key="ep.name + i"
@@ -885,6 +894,13 @@ watch(
   text-overflow: ellipsis;
   white-space: nowrap;
   transition: all 0.16s;
+}
+.episodes.wide {
+  grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
+}
+.wide .ep {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .ep:hover {
   color: var(--brand-ink);

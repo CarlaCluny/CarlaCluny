@@ -351,6 +351,13 @@ async function warmConnection(rawUrl) {
   await reusableAgent(url, pinned, pinTo(pinned)).warm(url);
 }
 
+/** 两个地址是不是同一家网站：主机名一样，或者主域名一样（a.quark.cn 和 b.quark.cn） */
+function sameSite(a, b) {
+  const [x, y] = [new URL(a).hostname, new URL(b).hostname];
+  const main = (host) => (net.isIP(host) ? host : host.split('.').slice(-2).join('.'));
+  return x === y || main(x) === main(y);
+}
+
 /**
  * 安全出站请求。用法与 axios 基本一致，返回 axios response。
  * options: { method, data, headers, timeout, maxRedirects, responseType,
@@ -386,7 +393,7 @@ async function safeRequest(rawUrl, options = {}) {
       proxy: false,
       httpAgent: isHttps ? undefined : agent,
       httpsAgent: isHttps ? agent : undefined,
-      maxContentLength: MAX_RESPONSE_BYTES,
+      maxContentLength: options.responseType === 'stream' ? -1 : MAX_RESPONSE_BYTES, // 视频是边收边转发的，不占内存
       maxBodyLength: MAX_BODY_BYTES,
       validateStatus: (status) => status >= 200 && status < 400,
       responseType: options.responseType || 'json',
@@ -396,6 +403,8 @@ async function safeRequest(rawUrl, options = {}) {
 
     if (response.status >= 300 && response.status < 400 && response.headers.location) {
       const nextUrl = new URL(response.headers.location, url).toString();
+      if (response.data && response.data.destroy) response.data.destroy();
+      if (!sameSite(url, nextUrl)) delete headers.Cookie; // 登录信息不带到别的网站
       // 301/302/303 对非 GET 请求按浏览器行为降级为 GET
       if (
         response.status === 303 ||
@@ -418,6 +427,7 @@ module.exports = {
   SafeUrlError,
   assertSafeUrl,
   safeRequest,
+  sameSite,
   warmConnection,
   isBlockedAddress,
 };

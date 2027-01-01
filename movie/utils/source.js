@@ -173,6 +173,10 @@ function getVod(base, id) {
   });
 }
 
+function searchUrl(api, keyword, page) {
+  return `${api}${API_QUERY}&wd=${encodeURIComponent(keyword || '')}&pg=${encodeURIComponent(page)}`;
+}
+
 function hotUrl(api, type, page) {
   const sep = api.includes('?') ? '&' : '?';
   return `${api}${sep}ac=detail&t=${encodeURIComponent(type === undefined ? '' : type)}&pg=${encodeURIComponent(page)}`;
@@ -195,4 +199,4 @@ function startWarm(db) {
   setInterval(run, WARM_EVERY).unref();
 }
 
-module.exports = { getList, getVod, peekList, hotUrl, startWarm };
+module.exports = { getList, getVod, peekList, hotUrl, searchUrl, startWarm };

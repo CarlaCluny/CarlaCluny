@@ -1,6 +1,6 @@
 import { reactive, computed } from 'vue'
 import { fetchSiteInfo, seedHomeLists } from '../api'
-import { parseCarousel, parseHotDb, parseSearchApi } from '../utils/data'
+import { OWN_SOURCE, parseCarousel, parseHotDb, parseSearchApi } from '../utils/data'
 
 const state = reactive({
   loading: false,
@@ -20,6 +20,11 @@ function applyInfo(info) {
   state.hotDb = parseHotDb(info?.hot_db)
   seedHomeLists(state.hotDb.apiUrl)
   state.sources = parseSearchApi(info?.search_api)
+  // 后台上架了自有资源才有这个名字，它排在最后，当成一个源、一个分类用
+  if (info?.own_title) {
+    state.sources.push({ name: info.own_title, api: OWN_SOURCE, excludeIds: [], jsonConfig: [OWN_SOURCE] })
+    state.hotDb.categories.push({ name: info.own_title, type: OWN_SOURCE })
+  }
   document.title = info?.web_title || '番剧放映厅'
   if (info?.icon_url) {
     let link = document.querySelector('link[rel="icon"]')
@@ -59,15 +64,22 @@ function parsersOf(api) {
   return state.sources.find((s) => s.api === api)?.jsonConfig || []
 }
 
+/** 某个分类的影片从哪个源取 */
+function apiOf(type) {
+  return type === OWN_SOURCE ? OWN_SOURCE : state.hotDb.apiUrl || ''
+}
+
 export function useSite() {
   return {
     site: state,
     load,
     reload: () => load(true),
     parsersOf,
+    apiOf,
     title: computed(() => state.info.web_title || '番剧放映厅'),
     logo: computed(() => state.info.logo_url || ''),
     carousel: computed(() => state.carousel || []),
+    ownTitle: computed(() => state.info.own_title || ''),
     notice: computed(() => (state.info.notice || '').trim()),
     categories: computed(() => state.hotDb.categories || []),
     mainApi: computed(() => state.hotDb.apiUrl || ''),

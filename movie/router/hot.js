@@ -10,6 +10,7 @@ const { sanitizeVod } = require("../utils/sanitize");
 const { toCards } = require("../utils/cards");
 const { encodeResp, readSiteInfo, toPublic } = require("../utils/siteInfo");
 const { isVipSource, lockVod } = require("../utils/vip");
+const own = require("../utils/own");
 const { JWT_SECRET: ADMIN_JWT_SECRET } = require("../middleware/adminAuth");
 
 function isAdminRequest(req) {
@@ -31,7 +32,8 @@ router.get("/web", async (req, res) => {
     if (!info) {
       return res.send(encodeResp({ code: 404, data: {}, message: "站点信息未配置" }));
     }
-    res.send(encodeResp({ code: 200, data: isAdminRequest(req) ? info : toPublic(info), message: "获取成功" }));
+    const { title } = (await own.shown()) || {};
+    res.send(encodeResp({ code: 200, data: isAdminRequest(req) ? info : { ...toPublic(info), own_title: title }, message: "获取成功" }));
   } catch (e) {
     res.send(encodeResp({ code: 500, data: {}, message: "获取站点信息失败" }));
   }
@@ -42,7 +44,9 @@ router.post("/hot", async (req, res) => {
   const { type, page = 1, api_url, brief } = req.body || {}; // brief：只要卡片上的几项
   if (!api_url) return res.json({ success: false, message: "缺少接口地址" });
   try {
-    const { list, total, pagecount, msg } = await getList(String(api_url), hotUrl(String(api_url), type, page));
+    const { list, total, pagecount, msg } = own.isOwn(api_url)
+      ? await own.list({ page })
+      : await getList(String(api_url), hotUrl(String(api_url), type, page));
     if (!list.length && msg) console.error('[hot] 采集源没有返回数据:', msg);
     const counts = { total: Number(total) || 0, pagecount: Number(pagecount) || 0 };
     if (brief) return res.json({ success: true, data: toCards(list), ...counts });

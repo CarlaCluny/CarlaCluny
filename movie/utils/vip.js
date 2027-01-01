@@ -13,6 +13,8 @@ const { db } = require('../db/index');
 const { USER_JWT_SECRET, ADMIN_JWT_SECRET } = require('./secrets');
 
 const LOCKED_URL = 'vip-only';
+/** 自有资源（utils/own.js）在前后端之间的采集源代号，它没有接口地址 */
+const OWN_SOURCE = 'own';
 // 播放、下载、跳转类字段一律不给非会员；这两个只是线路名和分隔符，保留
 const PLAY_FIELD = /play|down|jump|^dl$/i;
 const KEEP_FIELDS = new Set(['vod_play_from', 'vod_play_note']);
@@ -44,6 +46,7 @@ async function isVipSource(api) {
     .query('SELECT vip_switch, search_api, hot_db, short, short_search FROM web_info WHERE id = 1');
   const info = rows[0];
   if (!info || info.vip_switch !== 'yes') return false;
+  if (api === OWN_SOURCE) return true;
 
   const sources = lines(info.search_api).map((line) => {
     const cols = line.split(',').map((s) => s.trim());
@@ -114,4 +117,4 @@ function lockVod(vod, keepEpisodes = false) {
   return out;
 }
 
-module.exports = { isActiveVip, isVipSource, canWatchVip, lockVod };
+module.exports = { OWN_SOURCE, isActiveVip, isVipSource, canWatchVip, lockVod };

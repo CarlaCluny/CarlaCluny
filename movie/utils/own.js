@@ -1,0 +1,433 @@
+/**
+ * 自有资源
+ * ------------------------------------------------------------
+ * 站长在后台登录自己的夸克账号，填分享链接和提取码，一个分享就是一部片。
+ * 播放时用这个账号取地址：
+ *   1. 第一次播放某一集时把它转存到自己的网盘（夸克只给自己网盘里的文件出播放地址）
+ *   2. 优先用夸克转码好的地址，浏览器直接连夸克播，不占服务器带宽
+ *   3. 直接连不通时才由服务器转发（utils/relay.js），同时转发的人数有上限
+ * 前后端都把它当成一个叫 own 的采集源，影片字段和采集源一样。
+ */
+const crypto = require('crypto');
+const { db } = require('../db/index');
+const { createTables, hourly } = require('./schema');
+const { safeRequest } = require('./urlGuard');
+const { get: secret } = require('./secrets');
+const { OWN_SOURCE } = require('./vip');
+const { toEpisodes, guessName } = require('./episodes');
+const quark = require('./quark');
+
+const { QuarkError } = quark;
+const PAGE_SIZE = 24;
+const ADDRESS_KEEP = 30 * 60 * 1000;
+const PLAIN_VIDEO = /\.(mp4|m4v|webm)$/i; // 没转码时浏览器也能直接放的
+const DEFAULTS = { title: '自有资源', mode: 'auto', relayMax: 5 };
+/** 后台能填的影片资料 */
+const FIELDS = { name: 200, pic: 1000, type_name: 50, year: 10, area: 50, remarks: 50, actor: 1000, director: 300, content: 5000 };
+
+const query = (sql, params) => db.promise().query(sql, params);
+const isOwn = (api) => api === OWN_SOURCE;
+let ready = false;
+
+// ---------- 夸克账号 ----------
+
+const KEY = crypto.createHash('sha256').update(secret('QUARK_COOKIE_KEY')).digest();
+
+/** 登录状态等于账号本身，加密后再存，数据库备份流出去也用不了 */
+function seal(text) {
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv('aes-256-gcm', KEY, iv);
+  return Buffer.concat([iv, c.update(text, 'utf8'), c.final(), c.getAuthTag()]).toString('base64');
+}
+
+function unseal(raw) {
+  try {
+    const buf = Buffer.from(String(raw || ''), 'base64');
+    const d = crypto.createDecipheriv('aes-256-gcm', KEY, buf.subarray(0, 12));
+    d.setAuthTag(buf.subarray(-16));
+    return Buffer.concat([d.update(buf.subarray(12, -16)), d.final()]).toString('utf8');
+  } catch (e) {
+    return ''; // 没登录过，或者服务器密钥换了
+  }
+}
+
+async function readAccount() {
+  const [[row = {}]] = await query('SELECT cookie, nickname, expired, settings FROM quark_account WHERE id = 1');
+  let settings = {};
+  try {
+    settings = JSON.parse(row.settings || '{}');
+  } catch (e) {
+    /* 用默认设置 */
+  }
+  return { cookie: unseal(row.cookie), nickname: row.nickname || '', expired: Number(row.expired) === 1, settings: { ...DEFAULTS, ...settings } };
+}
+
+async function saveAccount(fields) {
+  const names = Object.keys(fields);
+  await query(
+    `INSERT INTO quark_account (id, ${names.join(', ')}) VALUES (1, ${names.map(() => '?').join(', ')}) ON DUPLICATE KEY UPDATE ` +
+      names.map((n) => `${n} = VALUES(${n})`).join(', '),
+    Object.values(fields)
+  );
+  forgetShelf();
+}
+
+const signIn = ({ jar, nickname }) => saveAccount({ cookie: seal(jar.cookie), nickname, expired: 0 });
+const signOut = () => saveAccount({ cookie: '', nickname: '', expired: 0 });
+
+/** 用已登录的账号做事；夸克换发的凭据会存下来，登录失效会记下来给后台看 */
+async function withAccount(work) {
+  const { cookie } = await readAccount();
+  if (!cookie) throw new QuarkError('还没有登录夸克账号', 'login');
+  const jar = { cookie };
+  try {
+    return await work(jar);
+  } catch (e) {
+    if (e.kind === 'login') await query('UPDATE quark_account SET expired = 1 WHERE id = 1');
+    throw e;
+  } finally {
+    // 中途重新登录过就不覆盖新的
+    if (jar.cookie !== cookie && (await readAccount()).cookie === cookie) await query('UPDATE quark_account SET cookie = ? WHERE id = 1', [seal(jar.cookie)]);
+  }
+}
+
+// ---------- 影片 ----------
+
+let shelf = null; // { at, settings, vods }，全部上架的影片，不含每一集
+const forgetShelf = () => (shelf = null);
+
+async function readShelf() {
+  if (!ready) return { settings: DEFAULTS, vods: [] };
+  if (shelf && Date.now() - shelf.at < 60 * 1000) return shelf;
+  const { settings } = await readAccount();
+  const [rows] = await query(
+    'SELECT v.*, (SELECT COUNT(*) FROM own_episodes e WHERE e.vod_id = v.id) AS episodes FROM own_vods v WHERE v.online = 1 ORDER BY v.updated_at DESC, v.id DESC'
+  );
+  shelf = { at: Date.now(), settings, vods: rows.filter((r) => r.episodes > 0) };
+  return shelf;
+}
+
+/** 换成采集源的字段名 */
+function toVod(row) {
+  return {
+    vod_id: row.id,
+    vod_name: row.name,
+    vod_pic: row.pic || '',
+    type_id: OWN_SOURCE,
+    type_name: row.type_name || '',
+    vod_year: row.year || '',
+    vod_area: row.area || '',
+    vod_remarks: row.remarks || (row.episodes > 1 ? `共${row.episodes}集` : ''),
+    vod_actor: row.actor || '',
+    vod_director: row.director || '',
+    vod_content: row.content || ''
+  };
+}
+
+/** 和采集源的 getList 返回一样的内容 */
+async function list({ keyword = '', page = 1 } = {}) {
+  const { vods } = await readShelf();
+  const word = String(keyword).trim().toLowerCase();
+  const found = word ? vods.filter((v) => `${v.name} ${v.actor || ''}`.toLowerCase().includes(word)) : vods;
+  const start = (Math.max(1, Number(page) || 1) - 1) * PAGE_SIZE;
+  return { list: found.slice(start, start + PAGE_SIZE).map(toVod), total: found.length, pagecount: Math.ceil(found.length / PAGE_SIZE) };
+}
+
+/** 前台要不要显示这一栏：{ title, …第一页 }，没有上架的影片时为空 */
+async function shown() {
+  try {
+    const { settings, vods } = await readShelf();
+    return vods.length ? { title: settings.title, ...(await list()) } : undefined;
+  } catch (e) {
+    console.error('[own] 读取自有资源失败:', e.message);
+    return undefined;
+  }
+}
+
+/** 和采集源的 getVod 返回一样的内容 */
+async function getOwnVod(id) {
+  if (!ready) return { vod: null };
+  const [[row]] = await query('SELECT * FROM own_vods WHERE id = ? AND online = 1', [id]);
+  if (!row) return { vod: null };
+  const [episodes] = await query('SELECT id, title FROM own_episodes WHERE vod_id = ? ORDER BY sort', [id]);
+  return {
+    vod: {
+      ...toVod({ ...row, episodes: episodes.length }),
+      vod_play_from: 'quark',
+      vod_play_url: episodes.map((e) => `${e.title}$own:${e.id}`).join('#')
+    }
+  };
+}
+
+// ---------- 后台管理 ----------
+
+/** 读分享 → { share, name, episodes }。登录着就带上账号，不登录也能看 */
+async function readShare(link, passcode) {
+  const share = quark.parseShare(link, passcode);
+  const jar = { cookie: (await readAccount()).cookie };
+  const { stoken, title } = await quark.openShare(share, jar).catch((e) => {
+    if (e.kind !== 'login') throw e;
+    jar.cookie = '';
+    return quark.openShare(share, jar);
+  });
+  const videos = await quark.listVideos(share, stoken, jar);
+  if (!videos.length) throw new QuarkError('这个分享里没有找到视频');
+  return { share, name: guessName(title) || guessName(videos[0].name), episodes: toEpisodes(videos) };
+}
+
+/** 更新选集：还是同一个文件的保留原来的编号和转存记录，别人的观看进度才对得上 */
+async function saveEpisodes(conn, vodId, episodes) {
+  const [old] = await conn.query('SELECT id, share_fid FROM own_episodes WHERE vod_id = ?', [vodId]);
+  const ids = new Map(old.map((e) => [e.share_fid, e.id]));
+  for (const [sort, e] of episodes.entries()) {
+    const id = ids.get(e.fid);
+    ids.delete(e.fid);
+    if (id) await conn.query('UPDATE own_episodes SET sort = ?, title = ?, dir_fid = ?, file_name = ?, size = ? WHERE id = ?', [sort, e.title, e.dir, e.name, e.size, id]);
+    else await conn.query('INSERT INTO own_episodes (vod_id, sort, title, share_fid, dir_fid, file_name, size) VALUES (?, ?, ?, ?, ?, ?, ?)', [vodId, sort, e.title, e.fid, e.dir, e.name, e.size]);
+  }
+  if (ids.size) await conn.query('DELETE FROM own_episodes WHERE id IN (?)', [[...ids.values()]]);
+}
+
+async function transaction(work) {
+  const conn = await db.promise().getConnection();
+  try {
+    await conn.beginTransaction();
+    const result = await work(conn);
+    await conn.commit();
+    forgetShelf();
+    return result;
+  } catch (e) {
+    await conn.rollback();
+    throw e;
+  } finally {
+    conn.release();
+  }
+}
+
+/** 新增（不带 id）或修改一部；填了 link 才重新读分享。返回 { id, episodes } */
+async function saveVod(id, input) {
+  const fields = {};
+  for (const [name, max] of Object.entries(FIELDS)) {
+    if (input[name] !== undefined) fields[name] = String(input[name] || '').trim().slice(0, max);
+  }
+  if (fields.pic && !/^https?:\/\//i.test(fields.pic) && !COVER_URL.test(fields.pic)) throw new QuarkError('封面要填 http 开头的图片地址');
+  if (/^https?:\/\/[^/]*\bdoubanio\.com\//i.test(fields.pic || '')) throw new QuarkError('豆瓣的图片外链在别的网站上显示不出来，请用「搜豆瓣封面和资料」，会自动存一份到自己网站');
+  if (input.online !== undefined) fields.online = input.online ? 1 : 0;
+
+  let found = null;
+  if (!id || input.link) {
+    found = await readShare(input.link, input.passcode);
+    Object.assign(fields, { share_id: found.share.id, passcode: found.share.passcode, dir_fid: found.share.dir });
+    fields.name = fields.name || found.name;
+  }
+  if (fields.name === '') throw new QuarkError('片名不能为空');
+  return transaction(async (conn) => {
+    let vodId = id;
+    if (id) {
+      const [done] = await conn.query('UPDATE own_vods SET ?, updated_at = updated_at WHERE id = ?', [fields, id]);
+      if (!done.affectedRows) throw new QuarkError('没有这部影片');
+    } else {
+      const [done] = await conn.query('INSERT INTO own_vods SET ?', [fields]);
+      vodId = done.insertId;
+    }
+    if (found) await saveEpisodes(conn, vodId, found.episodes);
+    return { id: vodId, episodes: found ? found.episodes.length : undefined };
+  });
+}
+
+/** 重新读分享，追更时用。返回新增了几集 */
+async function refreshVod(id) {
+  const [[row]] = await query('SELECT share_id, passcode, dir_fid, (SELECT COUNT(*) FROM own_episodes WHERE vod_id = own_vods.id) AS episodes FROM own_vods WHERE id = ?', [id]);
+  if (!row) throw new QuarkError('没有这部影片');
+  const link = linkOf(row);
+  const { episodes } = await readShare(link, row.passcode);
+  const added = episodes.length - row.episodes;
+  await transaction(async (conn) => {
+    await saveEpisodes(conn, id, episodes);
+    if (added > 0) await conn.query('UPDATE own_vods SET updated_at = NOW() WHERE id = ?', [id]); // 有更新的排到前面
+  });
+  return { episodes: episodes.length, added };
+}
+
+// ---------- 上传的封面 ----------
+
+const COVER_URL = /^\/api\/own\/cover\/([0-9a-f]{32})$/;
+const COVER_MAX = 600 * 1024;
+/** 按文件开头认格式，不信浏览器报的类型 */
+const IMAGE_TYPES = [
+  ['image/jpeg', /^\xff\xd8\xff/],
+  ['image/png', /^\x89PNG\r\n\x1a\n/],
+  ['image/webp', /^RIFF[\s\S]{4}WEBP/]
+];
+
+/** 存一张封面，返回图片地址。存在数据库里，更新程序、换服务器都不会丢 */
+async function saveCover(data) {
+  const head = data.toString('latin1', 0, 16);
+  const [type] = IMAGE_TYPES.find(([, mark]) => mark.test(head)) || [];
+  if (!type) throw new QuarkError('这不是图片，请选 JPG、PNG 或 WebP');
+  if (data.length > COVER_MAX) throw new QuarkError('图片太大，请换一张');
+  const id = crypto.createHash('sha256').update(data).digest('hex').slice(0, 32);
+  await query('INSERT IGNORE INTO own_covers (id, type, data) VALUES (?, ?, ?)', [id, type, data]);
+  return `/api/own/cover/${id}`;
+}
+
+async function readCover(id) {
+  const [[row]] = await query('SELECT type, data FROM own_covers WHERE id = ?', [id]);
+  return row || null;
+}
+
+/** 删掉没有影片在用的封面；刚上传、还没保存的留着 */
+async function cleanCovers() {
+  await query(
+    "DELETE FROM own_covers WHERE created_at < NOW() - INTERVAL 1 DAY AND NOT EXISTS (SELECT 1 FROM own_vods v WHERE v.pic = CONCAT('/api/own/cover/', own_covers.id))"
+  );
+}
+
+const linkOf = (row) => `https://pan.quark.cn/s/${row.share_id}` + (row.dir_fid && row.dir_fid !== '0' ? `#/list/share/${row.dir_fid}` : '');
+
+const removeVod = (id) =>
+  transaction(async (conn) => {
+    await conn.query('DELETE FROM own_episodes WHERE vod_id = ?', [id]);
+    await conn.query('DELETE FROM own_vods WHERE id = ?', [id]);
+  });
+
+/** 后台列表 */
+async function listAll() {
+  const [rows] = await query(
+    "SELECT v.*, DATE_FORMAT(v.updated_at, '%Y/%m/%d %H:%i') AS updated, (SELECT COUNT(*) FROM own_episodes e WHERE e.vod_id = v.id) AS episodes FROM own_vods v ORDER BY v.updated_at DESC, v.id DESC"
+  );
+  return rows.map(({ share_id, dir_fid, updated_at, created_at, ...row }) => ({ ...row, link: linkOf({ share_id, dir_fid }) }));
+}
+
+// ---------- 播放 ----------
+
+const addresses = new Map(); // 集 ID -> { url, type, headers, direct, height, at }
+const running = new Map();
+
+/** 一个文件的播放地址：先要转码好的，没有就用原文件 */
+async function addressOf(fid, ep, jar) {
+  const transcoded = await quark.transcoded(fid, jar).catch((e) => {
+    if (e.kind) throw e;
+    console.error(`[own] ${ep.file_name} 没有转码地址:`, e.message);
+    return null;
+  });
+  if (transcoded) return transcoded;
+  if (!PLAIN_VIDEO.test(ep.file_name)) throw new QuarkError('夸克还没转码好这一集，过几分钟再试');
+  return quark.original(fid, jar);
+}
+
+async function findAddress(ep, jar) {
+  if (ep.own_fid) {
+    try {
+      return await addressOf(ep.own_fid, ep, jar);
+    } catch (e) {
+      // 网盘里那份被删了就重新转存，其他问题重存也没用
+      if (e.kind === 'login' || e.kind === 'network' || (e.kind !== 'gone' && (await quark.exists(ep.own_fid, jar)))) throw e;
+    }
+  }
+  let fid;
+  try {
+    fid = await quark.saveFile({ id: ep.share_id, passcode: ep.passcode }, { dir: ep.dir_fid, fid: ep.share_fid }, jar);
+  } catch (e) {
+    if (e.kind !== 'own') throw e;
+    // 夸克不许把自己的分享转存给自己，直接用网盘里的原文件
+    fid = await quark.findFile({ name: ep.file_name, size: ep.size }, jar);
+  }
+  // 先记下，即使还没转码好，下次也不会再存一份
+  await query('UPDATE own_episodes SET own_fid = ? WHERE id = ?', [fid, ep.id]);
+  return addressOf(fid, ep, jar);
+}
+
+/** 试取开头几个字节 → { ok, type, cors }；连不上时为 null */
+async function peek({ url, headers }, origin) {
+  const response = await safeRequest(url, {
+    timeout: 10000,
+    responseType: 'stream',
+    headers: { Range: 'bytes=0-15', Origin: origin, ...(headers || { 'User-Agent': quark.BROWSER_UA }) }
+  }).catch((e) => e.response);
+  if (!response) return null;
+  const head = await new Promise((resolve) => {
+    response.data.once('data', (chunk) => resolve(chunk.toString('latin1')));
+    response.data.once('end', () => resolve(''));
+    response.data.once('error', () => resolve(''));
+  });
+  response.data.destroy();
+  const m3u8 = head.startsWith('#EXTM3U') || /mpegurl/i.test(response.headers['content-type'] || '');
+  const allowed = response.headers['access-control-allow-origin'];
+  return { ok: response.status < 300, type: m3u8 ? 'm3u8' : 'mp4', cors: allowed === '*' || allowed === origin };
+}
+
+/** 弄清地址是什么格式、浏览器能不能自己打开（direct），打不开的带上登录信息留给服务器转发 */
+async function inspect(address, jar, origin) {
+  const at = Date.now();
+  const seen = await peek(address, origin);
+  // m3u8 由页面里的程序去取，要对方允许跨站；mp4 是浏览器自己取，没有这个限制
+  if (seen && seen.ok) return { ...address, at, type: seen.type, direct: !address.headers && (seen.type === 'mp4' || seen.cors) };
+  // 服务器连不上，用户那边不一定连不上
+  if (!seen && !address.headers) return { ...address, at, type: /m3u8/i.test(address.url) ? 'm3u8' : 'mp4', direct: true };
+  const headers = quark.loginHeaders(jar);
+  const again = address.headers ? null : await peek({ ...address, headers }, origin);
+  if (!again || !again.ok) throw new QuarkError('夸克给的播放地址打不开，请稍后再试');
+  return { ...address, headers, at, type: again.type, direct: false };
+}
+
+/** 取一集的播放地址；同时来的请求共用一次 */
+function getAddress(ep, { fresh = false, origin = '' } = {}) {
+  const hit = addresses.get(ep.id);
+  const age = hit ? Date.now() - hit.at : Infinity;
+  // 刚取到的不重复取，免得一个坏地址让每个人都去问一遍夸克
+  if (age < (fresh ? 10 * 1000 : ADDRESS_KEEP)) return Promise.resolve(hit);
+  if (!running.has(ep.id)) {
+    const job = withAccount(async (jar) => inspect(await findAddress(ep, jar), jar, origin))
+      .then((address) => {
+        if (addresses.size >= 500) addresses.delete(addresses.keys().next().value);
+        addresses.set(ep.id, address);
+        return address;
+      })
+      .finally(() => running.delete(ep.id));
+    running.set(ep.id, job);
+  }
+  return running.get(ep.id);
+}
+
+async function findEpisode(id) {
+  const [[ep]] = await query(
+    'SELECT e.*, v.share_id, v.passcode FROM own_episodes e JOIN own_vods v ON v.id = e.vod_id WHERE e.id = ? AND v.online = 1',
+    [id]
+  );
+  return ep || null;
+}
+
+const idOf = (link) => Number((/^own:(\d+)$/.exec(String(link || '')) || [])[1]) || 0;
+
+// ---------- 启动 ----------
+
+async function startOwn() {
+  try {
+    await createTables({
+      quark_account: 'id tinyint NOT NULL PRIMARY KEY, cookie text, nickname varchar(100), expired tinyint NOT NULL DEFAULT 0, settings text',
+      own_vods:
+        'id int NOT NULL AUTO_INCREMENT PRIMARY KEY, name varchar(200) NOT NULL, pic varchar(1000), type_name varchar(50), year varchar(10), area varchar(50), remarks varchar(50), ' +
+        "actor varchar(1000), director varchar(300), content text, share_id varchar(64) NOT NULL, passcode varchar(16) NOT NULL DEFAULT '', dir_fid varchar(64) NOT NULL DEFAULT '0', " +
+        'online tinyint NOT NULL DEFAULT 1, created_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP',
+      own_episodes:
+        'id int NOT NULL AUTO_INCREMENT PRIMARY KEY, vod_id int NOT NULL, sort int NOT NULL, title varchar(100) NOT NULL, share_fid varchar(64) NOT NULL, dir_fid varchar(64) NOT NULL, ' +
+        'file_name varchar(500) NOT NULL, size bigint NOT NULL DEFAULT 0, own_fid varchar(64), KEY vod_id (vod_id)',
+      own_covers: 'id char(32) NOT NULL PRIMARY KEY, type varchar(20) NOT NULL, data mediumblob NOT NULL, created_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP'
+    });
+    ready = true;
+  } catch (e) {
+    console.error('[own] 自有资源没有启用，建表失败:', e.message);
+    return;
+  }
+  // 每小时用一下登录状态，夸克会续期；失效了后台能马上看到
+  hourly('own', async () => {
+    await cleanCovers();
+    if ((await readAccount()).cookie) await withAccount((jar) => quark.whoAmI(jar));
+  });
+}
+
+module.exports = {
+  isOwn, startOwn, list, shown, getOwnVod, readAccount, saveAccount, signIn, signOut, withAccount,
+  readShare, saveVod, refreshVod, removeVod, listAll, saveCover, readCover, getAddress, findEpisode, idOf
+};

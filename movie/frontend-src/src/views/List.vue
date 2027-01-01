@@ -8,7 +8,7 @@ import { toast } from '../utils/toast'
 
 const route = useRoute()
 const router = useRouter()
-const { load, categories, mainApi } = useSite()
+const { load, categories, apiOf } = useSite()
 
 const activeType = ref(String(route.query.type || ''))
 const activeName = ref(String(route.query.name || '全部'))
@@ -17,6 +17,7 @@ const page = ref(1)
 const totalPage = ref(1)
 const total = ref(0)
 const loading = ref(false)
+const listApi = computed(() => apiOf(activeType.value))
 
 const pager = computed(() => {
   const cur = page.value
@@ -29,10 +30,10 @@ const pager = computed(() => {
 })
 
 async function loadPage(p = 1) {
-  if (!mainApi.value) return
+  if (!listApi.value) return
   loading.value = true
   try {
-    const res = await fetchList({ apiUrl: mainApi.value, type: activeType.value, page: p })
+    const res = await fetchList({ apiUrl: listApi.value, type: activeType.value, page: p })
     if (!res.success) throw new Error(res.message)
     const rows = Array.isArray(res.data) ? res.data : []
     // 采集源没给总页数时，翻到空页说明上一页就是最后一页，留在原地
@@ -136,7 +137,7 @@ watch(
 
     <template v-else>
       <div class="grid">
-        <VodCard v-for="v in list" :key="v.vod_id || v.vod_name" :vod="v" :api="mainApi" />
+        <VodCard v-for="v in list" :key="v.vod_id || v.vod_name" :vod="v" :api="listApi" />
       </div>
 
       <nav class="pager">

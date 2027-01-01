@@ -27,4 +27,11 @@ function hourly(label, job) {
   setInterval(run, HOUR).unref();
 }
 
-module.exports = { addColumns, hourly };
+/** 建还没有的表 */
+async function createTables(tables) {
+  for (const [name, columns] of Object.entries(tables)) {
+    await db.promise().query(`CREATE TABLE IF NOT EXISTS ${name} (${columns}) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci`);
+  }
+}
+
+module.exports = { addColumns, createTables, hourly };

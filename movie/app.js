@@ -46,8 +46,12 @@ const searchRouter = require('./router/search');
 const hotRouter = require('./router/hot');
 const authRouter = require('./router/auth');
 const vipRouter = require('./router/vip');
+const ownRouter = require('./router/own');
+const { router: streamRouter } = require('./utils/relay');
 
+app.use('/admin/own', ownRouter);
 app.use('/admin', adminRouter);
+app.use('/api/own', streamRouter);
 app.use('/api', webRouter);
 app.use('/api', searchRouter);
 app.use('/api', hotRouter);
@@ -98,6 +102,8 @@ require('./utils/source').startWarm(db);
 require('./utils/uid').startUid();
 // 长期没有播放记录的账号自动封禁
 require('./utils/activity').startActivity();
+// 自有资源：夸克账号和影片
+require('./utils/own').startOwn();
 
 server.listen(PORT, () => {
   console.log(`

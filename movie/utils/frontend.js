@@ -13,6 +13,8 @@ const express = require('express');
 const { encodeResp, readSiteInfo, toPublic, parseHome } = require('./siteInfo');
 const { peekList, hotUrl } = require('./source');
 const { toCards } = require('./cards');
+const own = require('./own');
+const { OWN_SOURCE } = require('./vip');
 
 const PUBLIC = path.join(__dirname, '..', 'public');
 const FOREVER = 'public, max-age=31536000, immutable';
@@ -57,7 +59,10 @@ async function sendHome(req, res, next) {
       const info = await readSiteInfo();
       if (info) {
         const lists = homeLists(info.hot_db);
-        const boot = JSON.stringify({ web: encodeResp({ code: 200, data: toPublic(info), message: '获取成功' }), lists });
+        const mine = await own.shown();
+        if (mine) lists.push({ api: OWN_SOURCE, type: '', data: toCards(mine.list), total: mine.total, pagecount: mine.pagecount });
+        const site = { ...toPublic(info), own_title: mine && mine.title };
+        const boot = JSON.stringify({ web: encodeResp({ code: 200, data: site, message: '获取成功' }), lists });
         const head =
           imageHosts(lists).map((h) => `<link rel="preconnect" href="https://${escapeHtml(h)}">`).join('') +
           // < 转义后，影片名里即使有 </script> 也跳不出来

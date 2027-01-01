@@ -66,7 +66,7 @@ const listKey = (apiUrl, type, page, keyword) => ['list', apiUrl, type ?? '', pa
 
 /** 首页影片属于哪个采集源，要等站点信息解析出来才知道 */
 export function seedHomeLists(apiUrl) {
-  for (const { type, ...page } of boot.lists || []) remember(listKey(apiUrl, type, 1, ''), { success: true, ...page })
+  for (const { api, type, ...page } of boot.lists || []) remember(listKey(api || apiUrl, type, 1, ''), { success: true, ...page })
   boot.lists = null
 }
 
@@ -121,13 +121,14 @@ const PLAY_URL_KEEP = 2 * 60 * 60 * 1000 // 看到一半就取好下一集，要
 const hasUrl = (res) => !!(res?.success && res.url)
 
 /**
- * 返回 { success, url, at, message }，at 是地址取到的时间。
- * ahead：提前取的，给正在播的视频让路；fresh：不用存下的，重新取。
+ * 返回 { success, url, type, direct, at, message }，at 是地址取到的时间。
+ * ahead：提前取的，给正在播的视频让路；fresh：不用存下的，重新取；
+ * relay：自有资源直接连夸克没成功（direct），改走服务器转发。
  */
-export async function resolvePlayUrl({ parser, movieUrl, fresh, ahead }) {
+export async function resolvePlayUrl({ parser, movieUrl, fresh, ahead, relay }) {
   const headers = authHeader()
   const key = ['play', parser, movieUrl, headers.Authorization].join('|')
-  if (fresh) forget(key)
+  if (fresh || relay) forget(key)
   let mine = false
   const ask = () =>
     memo(
@@ -136,7 +137,7 @@ export async function resolvePlayUrl({ parser, movieUrl, fresh, ahead }) {
         mine = true
         const { data } = await http.post(
           '/api/json',
-          { jsonUrl: encodeApiUrl(parser), movieUrl, fresh, ahead },
+          { jsonUrl: encodeApiUrl(parser), movieUrl, fresh, ahead, relay },
           { timeout: 45000, headers, priority: ahead ? 'low' : 'auto' }
         )
         return { ...data, at: Date.now() - (data?.age || 0) * 1000 }

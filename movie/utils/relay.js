@@ -75,7 +75,7 @@ const clock = (s) => `${Math.floor(Math.round(s) / 60)} 分 ${Math.round(s) % 60
 
 /** 试播时看一下视频本身：什么格式、多长、转完没有。这些对不上时，拖进度条会和画面错开 */
 async function describe(address) {
-  const parts = [`${address.type}${address.height ? ` ${address.height}p` : ''}`];
+  const parts = [`${address.type}${address.height ? ` ${address.height}p` : ''}${address.codec ? ` ${address.codec}` : ''}`];
   if (address.duration) parts.push(`夸克说长 ${clock(address.duration)}`);
   if (address.finish !== undefined) parts.push(`finish=${address.finish}`);
   const load = (url, range) => fetchVideo(url, address, range);
@@ -83,8 +83,12 @@ async function describe(address) {
     if (address.type === 'm3u8') {
       let text = await readText((await load(address.url)).data);
       const [, child] = /#EXT-X-STREAM-INF[^\n]*\n\s*([^#\s]\S*)/.exec(text) || [];
+      if (/#EXT-X-MEDIA:[^\n]*TYPE=AUDIO[^\n]*URI=/.test(text)) parts.push('声音和画面分开存');
       if (child) text = await readText((await load(new URL(child, address.url).href)).data);
       const length = [...text.matchAll(/#EXTINF:([\d.]+)/g)].reduce((sum, m) => sum + Number(m[1]), 0);
+      const pieces = [...text.matchAll(/#EXTINF:([\d.]+)/g)].slice(0, 4).map((m) => Number(m[1]));
+      parts.push(`${text.includes('#EXT-X-MAP') ? 'fmp4' : 'ts'} 分片 ${pieces.join('/')} 秒`);
+      if (text.includes('#EXT-X-DISCONTINUITY')) parts.push('中间有断点');
       parts.push(`实际有 ${clock(length)}`, text.includes('#EXT-X-ENDLIST') ? '已转完' : '还没转完，拖到后面会不准');
     } else {
       const { data } = await load(address.url, 'bytes=0-262143');

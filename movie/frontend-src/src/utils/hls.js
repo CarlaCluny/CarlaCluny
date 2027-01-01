@@ -1,5 +1,5 @@
 /** m3u8 播放组件，用到时才下载。换版本时改 v，浏览器才会重新下载 */
-const SRC = '/hls.min.js?v=1.5.15'
+const SRC = '/hls.min.js?v=1.6.19'
 let loading = null
 
 /** 返回播放组件；浏览器用不上它时（旧版 iPhone，系统自带 m3u8 播放）返回 null，不白下载 */

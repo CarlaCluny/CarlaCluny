@@ -323,6 +323,7 @@ async function transcoded(fid, jar) {
         height: Math.min(Number(v.height) || 0, Number(v.width) || 0),
         duration: Number(v.duration) || 0,
         finish: v.finish,
+        codec: [v.codec, v.audio && v.audio.codec].filter(Boolean).join('+'),
         common: !/hevc|h\.?265|av1|dolby|dvh/i.test(`${v.codec} ${item.resolution} ${item.video_func_type}`)
       }));
     // 先要所有浏览器都能放的编码，再要已经转完的，最后挑 1080p 以内最清楚的

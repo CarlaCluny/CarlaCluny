@@ -4,11 +4,13 @@
  * 这里按各家图片站自己的缩图规则换成合适的尺寸，认不出的地址原样使用。
  */
 const RULES = [
-  // 优酷
-  [/^https?:\/\/m\.ykimg\.com\/[^?]+$/, (url, width) => `${url}?x-oss-process=image/resize,w_${width}/format,webp`],
+  // 优酷、芒果
+  [/^https?:\/\/(m\.ykimg|\d*img\.hitv)\.com\/[^?]+$/, (url, width) => `${url}?x-oss-process=image/resize,w_${width}/format,webp`],
   // 腾讯
   [/^https?:\/\/([\w-]+\.)?puui\.qpic\.cn\/vcover_vt_pic\/[^?]+\/0$/, (url, width) => `${url}?imageView2/2/w/${width}/format/webp`],
-  // 爱奇艺只有固定的几档
+  // 哔哩哔哩
+  [/^https?:\/\/i\d\.hdslb\.com\/bfs\/[^?@]+\.(png|jpe?g)$/, (url, width) => `${url}@${width}w.webp`],
+  // 爱奇艺只有固定的几档，原来就小的（260×360）不用换
   [
     /^https?:\/\/pic\d+\.iqiyipic\.com\/image\/[^?]+_579_772\.(png|jpg)$/,
     (url, width) => url.replace(/_579_772\.\w+$/, width > 405 ? '_579_772.webp' : '_405_540.webp')

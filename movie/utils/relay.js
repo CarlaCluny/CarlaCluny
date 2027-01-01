@@ -82,11 +82,11 @@ async function resolveOwn({ movieUrl, fresh = false, relay = false, viewer, orig
     const address = await getAddress(ep, { fresh, origin });
     const { settings } = await readAccount();
     if (address.direct && !relay && settings.mode !== 'relay') {
-      return { success: true, url: address.url, type: address.type, direct: true, age: Math.floor((Date.now() - address.at) / 1000), message: '获取成功' };
+      return { success: true, url: address.url, type: address.type, direct: true, age: Math.floor((Date.now() - address.at) / 1000), message: '获取成功', detail: detail ? address.steps : undefined };
     }
     const who = sign(String(viewer)).slice(0, 12);
     if (!hasRoom(who, settings.relayMax)) return { success: false, message: '现在看的人太多了，请过一会儿再试' };
-    return { success: true, url: relayUrl(ep, who, address.type), type: address.type, message: '获取成功' };
+    return { success: true, url: relayUrl(ep, who, address.type), type: address.type, message: '获取成功', detail: detail ? address.steps : undefined };
   } catch (e) {
     console.error('[own] 没拿到播放地址:', e.message);
     if (e.name !== 'QuarkError') return { success: false, message: '没拿到播放地址，请稍后再试' };

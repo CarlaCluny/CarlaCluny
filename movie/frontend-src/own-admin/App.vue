@@ -28,10 +28,10 @@ const busy = ref('') // 正在做的事，按钮据此显示进度
 const note = ref(null) // { text, bad }
 let noteTimer
 
-function say(text, bad = false) {
+function say(text, bad = false, stay = bad ? 20000 : 4000) {
   note.value = { text, bad }
   clearTimeout(noteTimer)
-  noteTimer = setTimeout(() => (note.value = null), bad ? 20000 : 4000)
+  noteTimer = setTimeout(() => (note.value = null), stay)
 }
 
 /** 做一件事：期间按钮变灰，失败时把原因显示出来 */
@@ -52,6 +52,8 @@ async function load() {
   account.value = data.account
   Object.assign(settings, data.settings)
   list.value = data.list
+  clearTimeout(savingTimer)
+  if (data.list.some((v) => v.saving)) savingTimer = setTimeout(watchSaving, 3000)
   loaded.value = true
   space.value = null
   if (data.account.signedIn && !data.account.expired) space.value = (await call('GET', '/capacity').catch(() => ({}))).data
@@ -179,7 +181,7 @@ function edit(vod) {
 const toggle = (vod) =>
   run('toggle' + vod.id, async () => {
     await call('PUT', `/vods/${vod.id}`, { online: !vod.online })
-    vod.online = vod.online ? 0 : 1
+    await watchSaving()
   })
 
 const refresh = (vod) =>
@@ -192,9 +194,33 @@ const refresh = (vod) =>
 const test = (vod) =>
   run('test' + vod.id, async () => {
     const { data } = await call('POST', `/vods/${vod.id}/test`)
+    watchSaving() // 试播会转存第一集，更新一下已存的集数
     if (!data.success) throw new Error([`「${vod.name}」放不了：${data.message}`, data.detail].filter(Boolean).join('\n'))
-    say(data.direct ? `「${vod.name}」可以播放，直接连夸克，不占服务器带宽` : `「${vod.name}」可以播放，由服务器转发`)
+    const way = data.direct ? '直接连夸克，不占服务器带宽' : '由服务器转发'
+    say([`「${vod.name}」可以播放，${way}`, data.detail && `用时：${data.detail}`].filter(Boolean).join('\n'), false, 10000)
   })
+
+/* ---------------- 提前转存 ---------------- */
+
+const saveAll = (vod) => {
+  const free = space.value?.total ? space.value.total - space.value.used : Infinity
+  const ask = `把「${vod.name}」还没存的 ${vod.episodes - vod.saved} 集都存到你的夸克网盘，要占 ${gb(vod.unsaved_size)}` + (free < Infinity ? `，网盘还剩 ${gb(free)}` : '') + '。'
+  if (vod.unsaved_size > free) return say(ask + '空间不够，请先清理网盘。', true)
+  if (!confirm(ask + '确定吗？')) return
+  run('save' + vod.id, async () => {
+    await call('POST', `/vods/${vod.id}/save`)
+    await watchSaving()
+  })
+}
+
+/** 有影片正在转存时，每隔几秒更新一次进度 */
+let savingTimer
+async function watchSaving() {
+  clearTimeout(savingTimer)
+  const data = await call('GET', '/').catch(() => null)
+  if (data) list.value = data.list
+  if (list.value.some((v) => v.saving)) savingTimer = setTimeout(watchSaving, 3000)
+}
 
 const remove = (vod) =>
   confirm(`删除「${vod.name}」？夸克网盘里的文件不会动。`) &&
@@ -205,7 +231,10 @@ const remove = (vod) =>
   })
 
 onMounted(() => load().catch((e) => say(e.message, true)))
-onUnmounted(() => clearTimeout(noteTimer))
+onUnmounted(() => {
+  clearTimeout(noteTimer)
+  clearTimeout(savingTimer)
+})
 </script>
 
 <template>
@@ -292,8 +321,12 @@ onUnmounted(() => clearTimeout(noteTimer))
         <div class="vod-main">
           <strong>{{ v.name }}</strong>
           <span class="tip">{{ v.episodes }} 集 · {{ v.updated }}{{ v.online ? '' : ' · 已下架' }}</span>
+          <p class="tip" :class="{ bad: v.saveError && !v.saving }">
+            {{ v.saved >= v.episodes ? '全部存到网盘了' : `${v.saving ? '正在转存，' : ''}已存 ${v.saved} / ${v.episodes} 集` }}{{ v.saveError && !v.saving ? `，${v.saveError}` : '' }}
+          </p>
           <div class="vod-do">
             <button :disabled="!!busy" @click="test(v)">{{ busy === 'test' + v.id ? '试播中…' : '试播' }}</button>
+            <button v-if="v.saved < v.episodes" :disabled="!!busy || v.saving" @click="saveAll(v)">{{ v.saving ? '转存中…' : '提前转存' }}</button>
             <button :disabled="!!busy" @click="refresh(v)">{{ busy === 'refresh' + v.id ? '读取中…' : '更新集数' }}</button>
             <button :disabled="!!busy" @click="edit(v)">修改</button>
             <button :disabled="!!busy" @click="toggle(v)">{{ v.online ? '下架' : '上架' }}</button>

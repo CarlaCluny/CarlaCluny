@@ -9,6 +9,7 @@
  * 前后端都把它当成一个叫 own 的采集源，影片字段和采集源一样。
  */
 const crypto = require('crypto');
+const { setTimeout: sleep } = require('timers/promises');
 const { db } = require('../db/index');
 const { createTables, hourly } = require('./schema');
 const { safeRequest } = require('./urlGuard');
@@ -294,9 +295,16 @@ const removeVod = (id) =>
 /** 后台列表 */
 async function listAll() {
   const [rows] = await query(
-    "SELECT v.*, DATE_FORMAT(v.updated_at, '%Y/%m/%d %H:%i') AS updated, (SELECT COUNT(*) FROM own_episodes e WHERE e.vod_id = v.id) AS episodes FROM own_vods v ORDER BY v.updated_at DESC, v.id DESC"
+    "SELECT v.*, DATE_FORMAT(v.updated_at, '%Y/%m/%d %H:%i') AS updated, (SELECT COUNT(*) FROM own_episodes e WHERE e.vod_id = v.id) AS episodes, " +
+      "(SELECT COUNT(*) FROM own_episodes e WHERE e.vod_id = v.id AND e.own_fid <> '') AS saved, " +
+      "(SELECT CAST(IFNULL(SUM(e.size), 0) AS DOUBLE) FROM own_episodes e WHERE e.vod_id = v.id AND IFNULL(e.own_fid, '') = '') AS unsaved_size FROM own_vods v ORDER BY v.updated_at DESC, v.id DESC"
   );
-  return rows.map(({ share_id, dir_fid, updated_at, created_at, ...row }) => ({ ...row, link: linkOf({ share_id, dir_fid }) }));
+  return rows.map(({ share_id, dir_fid, updated_at, created_at, ...row }) => ({
+    ...row,
+    link: linkOf({ share_id, dir_fid }),
+    saving: saving.has(row.id) && !saving.get(row.id).error,
+    saveError: (saving.get(row.id) || {}).error
+  }));
 }
 
 // ---------- 播放 ----------
@@ -320,32 +328,47 @@ async function addressOf(fid, ep, jar) {
   }
 }
 
-async function findAddress(ep, jar) {
+const storing = new Map();
+
+/** 把一集存到自己的网盘并记下来；同一集同时只存一次 */
+function store(ep, jar) {
+  if (!storing.has(ep.id)) {
+    const job = (async () => {
+      let fid;
+      try {
+        fid = await quark.saveFile({ id: ep.share_id, passcode: ep.passcode }, { dir: ep.dir_fid, fid: ep.share_fid }, jar);
+      } catch (e) {
+        if (e.kind !== 'own') throw e;
+        // 夸克不许把自己的分享转存给自己，直接用网盘里的原文件
+        fid = await quark.findFile({ name: ep.file_name, size: ep.size }, jar);
+      }
+      // 马上记下，即使还没转码好，下次也不会再存一份
+      await query('UPDATE own_episodes SET own_fid = ? WHERE id = ?', [fid, ep.id]);
+      return fid;
+    })().finally(() => storing.delete(ep.id));
+    storing.set(ep.id, job);
+  }
+  return storing.get(ep.id);
+}
+
+/** timed(步骤名, 做什么) 记下每一步用了多久 */
+async function findAddress(ep, jar, timed) {
   if (ep.own_fid) {
     try {
-      return await addressOf(ep.own_fid, ep, jar);
+      return await timed('取地址', () => addressOf(ep.own_fid, ep, jar));
     } catch (e) {
       // 网盘里那份被删了就重新转存，其他问题重存也没用
       if (e.kind === 'login' || e.kind === 'network' || (e.kind !== 'gone' && (await quark.exists(ep.own_fid, jar)))) throw e;
     }
   }
-  let fid;
-  try {
-    fid = await quark.saveFile({ id: ep.share_id, passcode: ep.passcode }, { dir: ep.dir_fid, fid: ep.share_fid }, jar);
-  } catch (e) {
-    if (e.kind !== 'own') throw e;
-    // 夸克不许把自己的分享转存给自己，直接用网盘里的原文件
-    fid = await quark.findFile({ name: ep.file_name, size: ep.size }, jar);
-  }
-  // 先记下，即使还没转码好，下次也不会再存一份
-  await query('UPDATE own_episodes SET own_fid = ? WHERE id = ?', [fid, ep.id]);
-  return addressOf(fid, ep, jar);
+  const fid = await timed('转存', () => store(ep, jar));
+  return timed('取地址', () => addressOf(fid, ep, jar));
 }
 
 /** 试取开头几个字节 → { ok, type, cors }；连不上时为 null */
-async function peek({ url, headers }, origin) {
+async function peek({ url, headers }, origin, timeout = 10000) {
   const response = await safeRequest(url, {
-    timeout: 10000,
+    timeout,
     responseType: 'stream',
     headers: { Range: 'bytes=0-15', Origin: origin, ...(headers || { 'User-Agent': quark.BROWSER_UA }) }
   }).catch((e) => e.response);
@@ -361,29 +384,64 @@ async function peek({ url, headers }, origin) {
   return { ok: response.status < 300, type: m3u8 ? 'm3u8' : 'mp4', cors: allowed === '*' || allowed === origin };
 }
 
-/** 弄清地址是什么格式、浏览器能不能自己打开（direct），打不开的带上登录信息留给服务器转发 */
-async function inspect(address, jar, origin) {
-  const at = Date.now();
-  const seen = await peek(address, origin);
+const verdicts = new Map(); // 哪种地址 -> { until, type, direct, login }
+
+/** 同一域名、同一格式的地址情况都一样，试过一个，别的就不用再试。万一猜错，播放页会改走转发，转发时会重新试 */
+function sortOf({ url, headers }, origin) {
+  const { hostname, pathname } = new URL(url);
+  return [hostname, (/\.\w{2,5}$/.exec(pathname) || [''])[0], !!headers, origin].join('|');
+}
+
+/** 试一下地址是什么格式（type）、浏览器能不能自己打开（direct）、要不要登录信息（login） */
+async function tryOut(address, jar, origin) {
+  const day = 24 * 3600 * 1000;
+  // 不用登录就能开的，服务器连不上也能让用户直接连，不用等太久
+  const seen = await peek(address, origin, address.headers ? 10000 : 4000);
   // m3u8 由页面里的程序去取，要对方允许跨站；mp4 是浏览器自己取，没有这个限制
-  if (seen && seen.ok) return { ...address, at, type: seen.type, direct: !address.headers && (seen.type === 'mp4' || seen.cors) };
-  // 服务器连不上，用户那边不一定连不上
-  if (!seen && !address.headers) return { ...address, at, type: /m3u8/i.test(address.url) ? 'm3u8' : 'mp4', direct: true };
-  const headers = quark.loginHeaders(jar);
-  const again = address.headers ? null : await peek({ ...address, headers }, origin);
+  if (seen && seen.ok) return { until: Date.now() + day, type: seen.type, direct: !address.headers && (seen.type === 'mp4' || seen.cors) };
+  // 服务器连不上，用户那边不一定连不上；过半小时再试
+  if (!seen && !address.headers) return { until: Date.now() + day / 48, type: /m3u8/i.test(address.url) ? 'm3u8' : 'mp4', direct: true };
+  const again = address.headers ? null : await peek({ ...address, headers: quark.loginHeaders(jar) }, origin);
   if (!again || !again.ok) throw new QuarkError('夸克给的播放地址打不开，请稍后再试');
-  return { ...address, headers, at, type: again.type, direct: false };
+  return { until: Date.now() + day, type: again.type, direct: false, login: true };
+}
+
+/** fresh：不用以前试过的结果 */
+async function inspect(address, jar, origin, fresh) {
+  const at = Date.now();
+  const sort = sortOf(address, origin);
+  let verdict = verdicts.get(sort);
+  const known = !fresh && !!verdict && verdict.until > at;
+  if (!known) {
+    verdict = await tryOut(address, jar, origin);
+    if (verdicts.size >= 100) verdicts.clear();
+    verdicts.set(sort, verdict);
+  }
+  const { type, direct, login } = verdict;
+  return { ...address, ...(login ? { headers: quark.loginHeaders(jar) } : {}), at, type, direct, checked: !known };
 }
 
 /** 取一集的播放地址；同时来的请求共用一次 */
 function getAddress(ep, { fresh = false, origin = '' } = {}) {
   const hit = addresses.get(ep.id);
   const age = hit ? Date.now() - hit.at : Infinity;
-  // 刚取到的不重复取，免得一个坏地址让每个人都去问一遍夸克
-  if (age < (fresh ? 10 * 1000 : ADDRESS_KEEP)) return Promise.resolve(hit);
+  // 刚取到、也试过的不重复取，免得一个坏地址让每个人都去问一遍夸克
+  if (fresh ? age < 10 * 1000 && hit.checked : age < ADDRESS_KEEP) return Promise.resolve(hit);
   if (!running.has(ep.id)) {
-    const job = withAccount(async (jar) => inspect(await findAddress(ep, jar), jar, origin))
+    const steps = [];
+    const timed = async (name, work) => {
+      const start = Date.now();
+      const result = await work();
+      steps.push(`${name} ${((Date.now() - start) / 1000).toFixed(1)} 秒`);
+      return result;
+    };
+    const job = withAccount(async (jar) => {
+      const found = await findAddress(ep, jar, timed);
+      return timed('试开', () => inspect(found, jar, origin, fresh));
+    })
       .then((address) => {
+        address.steps = steps.join('，');
+        console.log(`[own] ${ep.file_name} 取到播放地址：${address.steps}`);
         if (addresses.size >= 500) addresses.delete(addresses.keys().next().value);
         addresses.set(ep.id, address);
         return address;
@@ -394,9 +452,51 @@ function getAddress(ep, { fresh = false, origin = '' } = {}) {
   return running.get(ep.id);
 }
 
-async function findEpisode(id) {
+// ---------- 提前转存 ----------
+
+const saving = new Map(); // 影片 ID -> { error }，正在转存的没有 error
+
+/** 在后台把一部片还没转存的都存到网盘，用户第一次点开就不用等转存。一集一集来，免得夸克觉得异常 */
+async function saveAhead(vodId) {
+  if (saving.has(vodId) && !saving.get(vodId).error) return;
+  saving.set(vodId, {}); // 先占住，连点两下也只存一遍
+  const [episodes] = await query(
+    "SELECT e.*, v.share_id, v.passcode FROM own_episodes e JOIN own_vods v ON v.id = e.vod_id WHERE e.vod_id = ? AND IFNULL(e.own_fid, '') = '' ORDER BY e.sort",
+    [vodId]
+  ).catch((e) => {
+    saving.delete(vodId);
+    throw e;
+  });
+  (async () => {
+    let gone = 0;
+    for (const { id } of episodes) {
+      const ep = await findEpisode(id, true); // 中途可能被删了，或者有人点开已经存了
+      if (!ep || ep.own_fid) continue;
+      await withAccount(async (jar) => {
+        const fid = await store(ep, jar).catch((e) => {
+          if (e.kind !== 'gone') throw e;
+          gone++; // 分享里删掉的跳过，不耽误后面的
+        });
+        if (!fid) return;
+        // 顺便问一次播放地址：夸克要是被问到才开始转码，也能早点开始
+        await quark.transcoded(fid, jar).catch((e) => {
+          if (e.kind === 'login') throw e;
+        });
+      });
+      await sleep(1000);
+    }
+    if (gone) saving.set(vodId, { error: `有 ${gone} 集分享里已经没有了` });
+    else saving.delete(vodId);
+  })().catch((e) => {
+    console.error('[own] 提前转存中断:', e.message);
+    saving.set(vodId, { error: e.name === 'QuarkError' ? e.message : '转存中断，请看后端日志' });
+  });
+}
+
+/** offline：下架的也算 */
+async function findEpisode(id, offline = false) {
   const [[ep]] = await query(
-    'SELECT e.*, v.share_id, v.passcode FROM own_episodes e JOIN own_vods v ON v.id = e.vod_id WHERE e.id = ? AND v.online = 1',
+    `SELECT e.*, v.share_id, v.passcode FROM own_episodes e JOIN own_vods v ON v.id = e.vod_id WHERE e.id = ? ${offline ? '' : 'AND v.online = 1'}`,
     [id]
   );
   return ep || null;
@@ -433,5 +533,5 @@ async function startOwn() {
 
 module.exports = {
   isOwn, startOwn, list, shown, getOwnVod, readAccount, saveAccount, signIn, signOut, withAccount,
-  readShare, saveVod, refreshVod, removeVod, listAll, saveCover, readCover, getAddress, findEpisode, idOf
+  readShare, saveVod, refreshVod, removeVod, listAll, saveCover, readCover, getAddress, saveAhead, findEpisode, idOf
 };

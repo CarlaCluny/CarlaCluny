@@ -313,6 +313,12 @@ label.upload input {
 .vod-main strong {
   margin-right: 10px;
 }
+.vod-main p {
+  margin: 2px 0 0;
+}
+.vod-main p.bad {
+  color: #d9302c;
+}
 .vod-do {
   display: flex;
   flex-wrap: wrap;

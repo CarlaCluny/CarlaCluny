@@ -121,6 +121,9 @@ router.put('/vods/:id(\\d+)', handle((req) => own.saveVod(Number(req.params.id),
 router.post('/vods/:id(\\d+)/refresh', handle((req) => own.refreshVod(Number(req.params.id))));
 router.delete('/vods/:id(\\d+)', handle(async (req) => void (await own.removeVod(Number(req.params.id)))));
 
+/** 在后台把整部都存到网盘，进度在列表里看 */
+router.post('/vods/:id(\\d+)/save', handle((req) => own.saveAhead(Number(req.params.id))));
+
 /** 试播第一集，看能不能放、是直连还是转发 */
 router.post('/vods/:id(\\d+)/test', handle(async (req) => {
   const { vod } = await own.getOwnVod(Number(req.params.id));

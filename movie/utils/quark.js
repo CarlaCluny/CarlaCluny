@@ -212,27 +212,52 @@ async function listVideos(share, stoken, jar) {
   return videos.slice(0, MAX_VIDEOS);
 }
 
-/** 把分享里的一个文件存到自己的网盘，返回存下的文件 ID */
-async function saveFile(share, { dir, fid }, jar) {
+const openFolders = new Map(); // 打开过的分享文件夹 -> { at, stoken, files }
+const FOLDER_KEEP = 10 * 60 * 1000;
+
+/** 打开分享里的一个文件夹，连着存几集时不用每集都重新打开 */
+async function openFolder(share, dir, jar, fresh) {
+  const key = [share.id, share.passcode, dir].join('|');
+  const hit = openFolders.get(key);
+  if (hit && !fresh && Date.now() - hit.at < FOLDER_KEEP) return { ...hit, old: true };
   const { stoken } = await openShare(share, jar);
-  const file = (await shareFolder(share, stoken, dir, jar)).find((f) => f.fid === fid);
-  if (!file) throw new QuarkError('分享里已经没有这个文件了', 'gone');
-  const { data } = await drive('/share/sharepage/save', {
-    method: 'POST',
-    jar,
-    data: {
-      fid_list: [fid], fid_token_list: [file.share_fid_token], to_pdir_fid: '',
-      pwd_id: share.id, stoken, pdir_fid: dir, scene: 'link'
-    }
-  });
+  const opened = { at: Date.now(), stoken, files: await shareFolder(share, stoken, dir, jar) };
+  if (openFolders.size >= 50) openFolders.delete(openFolders.keys().next().value);
+  openFolders.set(key, opened);
+  return opened;
+}
+
+/** 把分享里的一个文件存到自己的网盘，返回存下的文件 ID */
+async function saveFile(share, { dir, fid }, jar, fresh = false) {
+  const { stoken, files, old } = await openFolder(share, dir, jar, fresh);
+  const file = files.find((f) => f.fid === fid);
+  if (!file) {
+    if (old) return saveFile(share, { dir, fid }, jar, true);
+    throw new QuarkError('分享里已经没有这个文件了', 'gone');
+  }
+  let task;
+  try {
+    ({ data: task } = await drive('/share/sharepage/save', {
+      method: 'POST',
+      jar,
+      data: {
+        fid_list: [fid], fid_token_list: [file.share_fid_token], to_pdir_fid: '',
+        pwd_id: share.id, stoken, pdir_fid: dir, scene: 'link'
+      }
+    }));
+  } catch (e) {
+    // 之前打开的可能过期了，重新打开再试一次
+    if (!old || ['login', 'own', 'network'].includes(e.kind)) throw e;
+    return saveFile(share, { dir, fid }, jar, true);
+  }
   const until = Date.now() + 25000;
   for (let n = 0; Date.now() < until; n++) {
-    const { data: task } = await drive('/task', { jar, query: { task_id: data.task_id, retry_index: n } });
-    const status = Number(task.status);
-    const [saved] = (task.save_as && task.save_as.save_as_top_fids) || [];
+    await sleep(Math.min(200 + n * 100, 1000));
+    const { data } = await drive('/task', { jar, query: { task_id: task.task_id, retry_index: n } });
+    const status = Number(data.status);
+    const [saved] = (data.save_as && data.save_as.save_as_top_fids) || [];
     if (status === 2 && saved) return saved;
     if (status === 2 || status === 3) throw new QuarkError('转存到网盘没有成功，请稍后再试');
-    await sleep(Math.min(400 + n * 200, 1500));
   }
   throw new QuarkError('夸克转存太慢，过一会儿再试');
 }

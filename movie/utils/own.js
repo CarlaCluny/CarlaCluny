@@ -403,7 +403,11 @@ function sortOf({ url, m3u8 }, origin) {
  * 只有亲眼见到不带登录信息也能打开，才让用户直接连；夸克多半要登录才给，连不上时不能当它能开
  */
 async function tryOut(address, jar, origin) {
-  const both = Promise.all([peek(address, origin), peek({ ...address, headers: quark.loginHeaders(jar) }, origin)]);
+  const withLogin = () => peek({ ...address, headers: quark.loginHeaders(jar) }, origin);
+  const noLogin = peek(address, origin);
+  // 夸克自己的域名两种一起试，省时间；别的域名先不带登录信息，被拒绝了再带
+  const quarkOwn = /\.quark\.cn$/.test(new URL(address.url).hostname);
+  const both = Promise.all([noLogin, quarkOwn ? withLogin() : noLogin.then((seen) => (canOpen(seen) ? null : withLogin()))]);
   const [free, signed] = await Promise.race([both, sleep(4000).then(() => [])]);
   if (canOpen(free)) return { until: Date.now() + DAY, type: free.type, direct: true };
   if (signed && signed.ok) return { until: Date.now() + DAY, type: signed.type, direct: false };

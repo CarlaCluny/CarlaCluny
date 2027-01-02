@@ -17,11 +17,11 @@ const STALL = 4000; // 这么久没有数据就换条连接
 const LINGER = 2000; // 没人要的块过这么久还没人要就不取了
 const MAX_INDEX = 12 * 1024 * 1024;
 
-const files = new Map(); // 文件编号 -> { id, size, pieces: Map(第几块 -> 块) }
+const files = new Map(); // 文件编号 -> { id, size, type, pieces: Map(第几块 -> 块) }
 const recent = new Set(); // 所有的块，最久没用的在最前面
 
 function fileOf(id) {
-  if (!files.has(id)) files.set(id, { id, size: 0, pieces: new Map() });
+  if (!files.has(id)) files.set(id, { id, size: 0, type: '', pieces: new Map() });
   return files.get(id);
 }
 
@@ -73,6 +73,7 @@ async function fetchPiece(piece, source) {
         throw Object.assign(new Error(response.status === 206 ? '视频文件变了' : '夸克不支持只取一段'), { final: true });
       }
       file.size = Number(total);
+      file.type = response.headers['content-type'] || '';
       piece.data = piece.data || Buffer.allocUnsafe(Math.min(end, file.size) - start);
       tell(piece);
       const watch = () => {
@@ -170,7 +171,7 @@ async function send(req, res, { id, source, onData }) {
     if (!range) return res.status(416).set('Content-Range', `bytes */${file.size}`).end();
 
     const [from, to] = range;
-    res.set({ 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Content-Length': String(to - from + 1) });
+    res.set({ 'Content-Type': /^video\//.test(file.type) ? file.type : 'video/mp4', 'Accept-Ranges': 'bytes', 'Content-Length': String(to - from + 1) });
     if (asked) res.status(206).set('Content-Range', `bytes ${from}-${to}/${file.size}`);
     if (req.method === 'HEAD') return res.end();
     res.flushHeaders();

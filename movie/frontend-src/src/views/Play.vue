@@ -11,6 +11,7 @@ import { positionOf, savePosition, clock } from '../utils/progress'
 import { posterUrl } from '../utils/poster'
 import { useWideScreen } from '../utils/wideScreen'
 import PlayerControls from '../components/PlayerControls.vue'
+import SubtitleLayer from '../components/SubtitleLayer.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -530,6 +531,8 @@ watch(
           @next="playEpisode(epIndex + 1)"
           @toggle-fill="toggleFill"
         />
+
+        <SubtitleLayer v-if="playerMode === 'native'" :video="videoRef" />
 
         <iframe
           v-if="playerMode === 'iframe'"

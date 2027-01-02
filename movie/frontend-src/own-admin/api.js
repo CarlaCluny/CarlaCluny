@@ -1,8 +1,8 @@
 /** 后台接口；登录状态和后台其他页面共用 */
-export async function call(method, path, data) {
+async function request(base, method, path, data) {
   let body
   try {
-    const res = await fetch('/admin/own' + path, {
+    const res = await fetch(base + path, {
       method,
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('token') || ''}` },
       body: data ? JSON.stringify(data) : undefined
@@ -15,3 +15,6 @@ export async function call(method, path, data) {
   if (!body.success) throw new Error(body.message || '操作失败')
   return body
 }
+
+export const call = (...args) => request('/admin/own', ...args)
+export const callWish = (...args) => request('/admin/wish', ...args)

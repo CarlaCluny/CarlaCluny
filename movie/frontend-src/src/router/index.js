@@ -14,7 +14,8 @@ const pages = {
   search: () => import('../views/Search.vue'),
   history: () => import('../views/History.vue'),
   user: () => import('../views/User.vue'),
-  invite: () => import('../views/Invite.vue')
+  invite: () => import('../views/Invite.vue'),
+  wish: () => import('../views/Wish.vue')
 }
 
 /** 当前页面显示完、浏览器空下来以后，把其他页面先下好，点进去就不用等 */
@@ -35,6 +36,7 @@ const routes = [
   { path: '/history', name: 'history', component: pages.history },
   { path: '/user', name: 'user', component: pages.user },
   { path: '/invite', name: 'invite', component: pages.invite },
+  { path: '/wish', name: 'wish', component: pages.wish },
   { path: '/vip', redirect: '/invite' }, // 旧链接
   { path: '/:pathMatch(.*)*', name: 'notfound', component: () => import('../views/NotFound.vue') }
 ]

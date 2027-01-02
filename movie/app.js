@@ -47,9 +47,11 @@ const hotRouter = require('./router/hot');
 const authRouter = require('./router/auth');
 const vipRouter = require('./router/vip');
 const ownRouter = require('./router/own');
+const wishRouter = require('./router/wish');
 const { router: streamRouter } = require('./utils/relay');
 
 app.use('/admin/own', ownRouter);
+app.use('/admin/wish', wishRouter);
 app.use('/admin', adminRouter);
 app.use('/api/own', streamRouter);
 app.use('/api', webRouter);
@@ -104,6 +106,10 @@ require('./utils/uid').startUid();
 require('./utils/activity').startActivity();
 // 自有资源：夸克账号和影片
 require('./utils/own').startOwn();
+// 求片
+require('./utils/wish').startWish();
+// 片名目录，模糊搜索用
+require('./utils/titles').startTitles();
 
 server.listen(PORT, () => {
   console.log(`

@@ -181,5 +181,7 @@ export const authApi = {
   /** leaving：正在离开页面，关掉页面后也要发完 */
   saveProgress: (item, leaving) => http.post('/auth/history', item, { headers: authHeader(), keepalive: !!leaving }),
   syncHistory: (history) => http.post('/auth/history/sync', { history }, { headers: authHeader() }),
+  wishes: () => http.get('/auth/wishes', { headers: authHeader() }),
+  addWish: (wish) => http.post('/auth/wishes', wish, { headers: authHeader() }),
   feedback: (payload) => http.post('/api/feedback', payload)
 }

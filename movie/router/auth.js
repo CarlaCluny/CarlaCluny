@@ -4,6 +4,7 @@ const { isActiveVip } = require('../utils/vip');
 const { register, redeem, check } = require('../utils/invite');
 const { recordPlay, banMessage } = require('../utils/activity');
 const { uidSql } = require('../utils/uid');
+const wish = require('../utils/wish');
 /** 会员已过期的按非会员返回，口径与 /user-status 一致 */
 function withVipStatus(user) {
   return { ...user, is_vip: isActiveVip(user) ? 1 : 0 };
@@ -545,4 +546,4 @@ li11liiI['get']('/check-session', iiiIll1, (Iili1i1I, IIIIl1ii) => {
         'message': IilIII['sFIkX']
       });
   }
-}), li11liiI['post']('/redeem', iiiIll1, redeem), li11liiI['post']('/invite-check', check), module['exports'] = li11liiI;
+}), li11liiI['get']('/wishes', iiiIll1, wish.mine), li11liiI['post']('/wishes', iiiIll1, wish.add), li11liiI['post']('/redeem', iiiIll1, redeem), li11liiI['post']('/invite-check', check), module['exports'] = li11liiI;

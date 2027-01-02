@@ -316,7 +316,8 @@ label.upload input {
 .vod-main p {
   margin: 2px 0 0;
 }
-.vod-main p.bad {
+.vod-main p.bad,
+.tip.bad {
   color: #d9302c;
 }
 .vod-do {
@@ -357,4 +358,35 @@ label.upload input {
   select {
     font-size: 16px;
   }
+}
+
+/* 求片 */
+.tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.wish {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 20px;
+  padding: 14px 0;
+  border-top: 1px solid #e5e6eb;
+}
+.wish-main {
+  flex: 1 1 260px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.wish-main p {
+  margin: 4px 0 0;
+}
+.wish-note {
+  white-space: pre-line;
+}
+.wish-do {
+  display: flex;
+  gap: 8px;
 }

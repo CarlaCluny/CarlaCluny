@@ -129,6 +129,18 @@ watch(isLoggedIn, refreshHistory)
         <span class="count">{{ favorites.length }}</span>
       </button>
 
+      <button class="menu-item" @click="router.push('/wish')">
+        <span class="ico">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M5 4.5h14a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-6.5L8 20v-3.5H5a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1ZM12 7.5v6M9 10.5h6" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </span>
+        <span class="txt">求片</span>
+        <svg class="arrow" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="m10 6 6 6-6 6" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </button>
+
       <button v-if="inviteOnly && !isVip" class="menu-item" @click="router.push('/invite')">
         <span class="ico gold">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8">

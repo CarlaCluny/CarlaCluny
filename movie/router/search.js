@@ -16,7 +16,8 @@ const { isVipSource, canWatchVip, lockVod } = require('../utils/vip');
 const own = require('../utils/own');
 const { resolveOwn } = require('../utils/relay');
 const { isPaidParser, resolvePaid, warmPaid } = require('../utils/parser');
-const { getList, getVod, searchUrl } = require('../utils/source');
+const { getVod } = require('../utils/source');
+const titles = require('../utils/titles');
 const { createRateLimiter } = require('../middleware/rateLimit');
 
 const router = express.Router();
@@ -62,18 +63,18 @@ router.options('/proxy/*', (req, res) => {
 
 // ---------- 搜索 ----------
 router.post('/search', async (req, res) => {
-  const { api, keyword, page = 1, brief } = req.body || {}; // brief：只要卡片上的几项
+  const { api, brief } = req.body || {}; // brief：只要卡片上的几项
+  const keyword = String((req.body || {}).keyword || '').trim().slice(0, 100);
+  const page = Math.max(1, Math.floor(Number((req.body || {}).page)) || 1);
   const base = decodeApiUrl(api);
   if (!base) {
     return res.json({ success: false, message: '搜索失败，请稍后再试', data: [] });
   }
   try {
-    const result = own.isOwn(base)
-      ? await own.list({ keyword: keyword || '', page })
-      : await getList(String(base), searchUrl(String(base), keyword, page));
+    const result = own.isOwn(base) ? await own.list({ keyword, page }) : await titles.search(String(base), keyword, page);
     if (!result.list.length) logEmpty(result.msg);
     const found = result.list.length > 0;
-    const reply = { success: found, message: found ? '搜索成功' : '啊欧，没有找到相关数据' };
+    const reply = { success: found, message: found ? '搜索成功' : '啊欧，没有找到相关数据', near: !!result.near, more: result.more };
     if (brief) return res.json({ ...reply, data: toCards(result.list) });
     const vipOnly = await isVipSource(base);
     res.json({ ...reply, data: result.list.map((v) => sanitizeVod(vipOnly ? lockVod(v) : v)) });

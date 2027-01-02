@@ -16,6 +16,7 @@ const { quickRequest } = require('./urlGuard');
 const { get: secret } = require('./secrets');
 const { OWN_SOURCE } = require('./vip');
 const { toEpisodes, guessName } = require('./episodes');
+const { toEntry, rank } = require('./match');
 const quark = require('./quark');
 
 const { QuarkError } = quark;
@@ -125,13 +126,22 @@ function toVod(row) {
   };
 }
 
+/** 片名模糊匹配；演员名要写对 */
+async function search(vods, word) {
+  if (!word) return { found: vods };
+  const byId = new Map(vods.map((v) => [v.id, v]));
+  const { ids, near } = await rank(word, vods.map((v) => toEntry(v.id, v.name)));
+  const actors = vods.filter((v) => (v.actor || '').toLowerCase().includes(word.toLowerCase()));
+  const named = near && actors.length ? [] : ids.map((id) => byId.get(id));
+  return { found: [...new Set([...named, ...actors])], near: near && !actors.length };
+}
+
 /** 和采集源的 getList 返回一样的内容 */
 async function list({ keyword = '', page = 1 } = {}) {
   const { vods } = await readShelf();
-  const word = String(keyword).trim().toLowerCase();
-  const found = word ? vods.filter((v) => `${v.name} ${v.actor || ''}`.toLowerCase().includes(word)) : vods;
+  const { found, near } = await search(vods, String(keyword).trim());
   const start = (Math.max(1, Number(page) || 1) - 1) * PAGE_SIZE;
-  return { list: found.slice(start, start + PAGE_SIZE).map(toVod), total: found.length, pagecount: Math.ceil(found.length / PAGE_SIZE) };
+  return { list: found.slice(start, start + PAGE_SIZE).map(toVod), total: found.length, pagecount: Math.ceil(found.length / PAGE_SIZE), near, more: found.length > start + PAGE_SIZE };
 }
 
 /** 前台要不要显示这一栏：{ title, …第一页 }，没有上架的影片时为空 */

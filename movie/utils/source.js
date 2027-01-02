@@ -177,6 +177,9 @@ function searchUrl(api, keyword, page) {
   return `${api}${API_QUERY}&wd=${encodeURIComponent(keyword || '')}&pg=${encodeURIComponent(page)}`;
 }
 
+/** 按编号取几部影片 */
+const idsUrl = (api, ids) => `${api}${API_QUERY}&ids=${ids.join(',')}`;
+
 function hotUrl(api, type, page) {
   const sep = api.includes('?') ? '&' : '?';
   return `${api}${sep}ac=detail&t=${encodeURIComponent(type === undefined ? '' : type)}&pg=${encodeURIComponent(page)}`;
@@ -199,4 +202,4 @@ function startWarm(db) {
   setInterval(run, WARM_EVERY).unref();
 }
 
-module.exports = { getList, getVod, peekList, hotUrl, searchUrl, startWarm };
+module.exports = { getList, getVod, peekList, hotUrl, searchUrl, idsUrl, startWarm };

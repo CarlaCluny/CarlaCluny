@@ -57,6 +57,12 @@ function sourceTargets() {
   return list
 }
 
+/** 去掉后台设了不显示的，和前面几页已经有的 */
+function allowed(group, rows) {
+  const skip = new Set([...(sources.value.find((s) => s.api === group.api)?.excludeIds || []), ...group.list.map((v) => String(v.vod_id))])
+  return rows.filter((v) => !skip.has(String(v.vod_id)))
+}
+
 async function doSearch(wd) {
   const q = (wd ?? input.value).trim()
   if (!q) return toast.warn('输入点什么再搜吧')
@@ -77,8 +83,9 @@ async function doSearch(wd) {
       try {
         const res = await fetchList({ apiUrl: g.api, keyword: q, page: 1 })
         const rows = Array.isArray(res.data) ? res.data : []
-        g.list = rows.filter((v) => !(sources.value.find((s) => s.api === g.api)?.excludeIds || []).includes(String(v.vod_id)))
-        g.hasMore = rows.length > 0
+        g.list = allowed(g, rows)
+        g.near = !!res.near
+        g.hasMore = res.more ?? rows.length > 0
       } catch (e) {
         g.hasMore = false
       } finally {
@@ -88,8 +95,9 @@ async function doSearch(wd) {
   )
 
   searching.value = false
-  const first = groups.value.findIndex((g) => g.list.length)
-  activeIndex.value = first === -1 ? 0 : first
+  // 先打开对得上的那个源，都没有再看相近的
+  const first = groups.value.find((g) => g.list.length && !g.near) || groups.value.find((g) => g.list.length)
+  activeIndex.value = Math.max(0, groups.value.indexOf(first))
 }
 
 async function loadMore() {
@@ -100,8 +108,8 @@ async function loadMore() {
     g.page += 1
     const res = await fetchList({ apiUrl: g.api, keyword: keyword.value, page: g.page })
     const rows = Array.isArray(res.data) ? res.data : []
-    if (!rows.length) g.hasMore = false
-    else g.list = g.list.concat(rows)
+    g.list = g.list.concat(allowed(g, rows))
+    g.hasMore = res.more ?? rows.length > 0
   } catch (e) {
     g.hasMore = false
   } finally {
@@ -185,8 +193,13 @@ watch(
 
       <template v-else-if="activeGroup">
         <p class="result-line">
-          「{{ keyword }}」在 <strong>{{ activeGroup.name }}</strong> 找到
-          {{ activeGroup.list.length }} 个结果
+          <template v-if="activeGroup.near && activeGroup.list.length">
+            <strong>{{ activeGroup.name }}</strong> 没有找到「{{ keyword }}」，下面是片名相近的
+          </template>
+          <template v-else>
+            「{{ keyword }}」在 <strong>{{ activeGroup.name }}</strong> 找到
+            {{ activeGroup.list.length }} 个结果
+          </template>
         </p>
 
         <div v-if="activeGroup.list.length" class="grid">
@@ -194,7 +207,7 @@ watch(
         </div>
         <div v-else class="empty panel">
           <span class="empty-title">这个源没搜到</span>
-          <span>换个源看看，或者换个关键词</span>
+          <span>{{ groups.length > 1 ? '换个源看看，或者换个关键词' : '换个关键词试试' }}</span>
         </div>
 
         <div v-if="activeGroup.list.length && activeGroup.hasMore" class="more-wrap">
@@ -202,6 +215,7 @@ watch(
             {{ activeGroup.loading ? '加载中…' : '加载更多' }}
           </button>
         </div>
+        <p class="wish-line">没有想看的？<router-link :to="{ name: 'wish', query: { title: keyword } }">去求片</router-link></p>
       </template>
     </template>
   </div>
@@ -330,6 +344,16 @@ watch(
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(158px, 1fr));
   gap: 20px 16px;
+}
+.wish-line {
+  margin: 26px 0 0;
+  text-align: center;
+  font-size: 13px;
+  color: var(--ink-3);
+}
+.wish-line a {
+  color: var(--brand-ink);
+  font-weight: 700;
 }
 .more-wrap {
   display: flex;

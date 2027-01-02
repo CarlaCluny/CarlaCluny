@@ -82,21 +82,24 @@ onUnmounted(() => window.removeEventListener('scroll', onScroll))
           :class="{ on: route.name === 'list' && !route.query.type }"
           >全部番剧</router-link
         >
-        <button
-          v-for="cat in navCats"
-          :key="cat.type"
-          class="nav-item"
-          :class="{ on: route.query.type === cat.type }"
-          @click="goCategory(cat)"
-        >
-          {{ cat.name }}
-        </button>
+        <div v-if="navCats.length" class="nav-cats">
+          <button
+            v-for="cat in navCats"
+            :key="cat.type"
+            class="nav-item"
+            :class="{ on: route.query.type === cat.type }"
+            @click="goCategory(cat)"
+          >
+            {{ cat.name }}
+          </button>
+        </div>
         <router-link
           to="/history"
           class="nav-item"
           :class="{ on: route.name === 'history' }"
           >观看记录</router-link
         >
+        <router-link to="/wish" class="nav-item" :class="{ on: route.name === 'wish' }">求片</router-link>
         <router-link v-if="inviteOnly && !isVip && (!isLoggedIn || userState.user)" to="/invite" class="nav-item vip" :class="{ on: route.name === 'invite' }"
           >邀请码</router-link
         >
@@ -202,10 +205,22 @@ html[data-theme="dark"] .brand-logo {
   align-items: center;
   gap: 2px;
   flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+/* 窗口窄时，排不下的分类换到第二行藏起来，后面几项一直看得到 */
+.nav-cats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 2px;
+  min-width: 0;
+  height: 36px;
   overflow: hidden;
 }
 .nav-item {
   position: relative;
+  flex: none;
+  line-height: 20px;
   padding: 8px 12px;
   font-size: 14.5px;
   font-weight: 600;
@@ -342,6 +357,12 @@ html[data-theme="dark"] .brand-logo {
 @media (max-width: 1080px) {
   .search {
     width: 200px;
+  }
+}
+
+@media (max-width: 900px) {
+  .nav-item {
+    padding: 8px 7px;
   }
 }
 

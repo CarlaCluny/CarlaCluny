@@ -12,7 +12,7 @@ const crypto = require('crypto');
 const { setTimeout: sleep } = require('timers/promises');
 const { db } = require('../db/index');
 const { createTables, hourly } = require('./schema');
-const { safeRequest } = require('./urlGuard');
+const { quickRequest } = require('./urlGuard');
 const { get: secret } = require('./secrets');
 const { OWN_SOURCE } = require('./vip');
 const { toEpisodes, guessName } = require('./episodes');
@@ -317,11 +317,11 @@ const sizeText = (n) => (n > 1e9 ? (n / 1024 ** 3).toFixed(1) + ' GB' : Math.cei
 /** 一个文件的播放地址：先要转码好的，没有就用原文件 */
 async function addressOf(fid, ep, jar) {
   try {
-    return await quark.transcoded(fid, jar);
+    return { ...(await quark.transcoded(fid, jar, openKind)), fid };
   } catch (e) {
     if (e.kind !== 'notready') throw e;
     console.error(`[own] ${ep.file_name} 没有转码地址:`, e.message);
-    if (PLAIN_VIDEO.test(ep.file_name)) return quark.original(fid, jar);
+    if (PLAIN_VIDEO.test(ep.file_name)) return { ...(await quark.original(fid, jar)), fid };
     const error = new QuarkError('夸克还没转码好这一集，过几分钟再试', 'notready');
     error.detail = `文件：${ep.file_name}，${sizeText(ep.size)}。夸克的回答：${e.message}`;
     throw error;
@@ -365,10 +365,12 @@ async function findAddress(ep, jar, timed) {
   return timed('取地址', () => addressOf(fid, ep, jar));
 }
 
-/** 试取开头几个字节 → { ok, type, cors }；连不上时为 null */
-async function peek({ url, headers }, origin, timeout = 10000) {
-  const response = await safeRequest(url, {
-    timeout,
+const DAY = 24 * 3600 * 1000;
+
+/** 试取开头几个字节 → { status, ok, type, cors }；连不上时为 null */
+async function peek({ url, headers }, origin) {
+  const response = await quickRequest(url, {
+    timeout: 6000,
     responseType: 'stream',
     headers: { Range: 'bytes=0-15', Origin: origin, ...(headers || { 'User-Agent': quark.BROWSER_UA }) }
   }).catch((e) => e.response);
@@ -377,38 +379,44 @@ async function peek({ url, headers }, origin, timeout = 10000) {
     response.data.once('data', (chunk) => resolve(chunk.toString('latin1')));
     response.data.once('end', () => resolve(''));
     response.data.once('error', () => resolve(''));
+    setTimeout(resolve, 3000, '').unref();
   });
   response.data.destroy();
   const m3u8 = head.startsWith('#EXTM3U') || /mpegurl/i.test(response.headers['content-type'] || '');
   const allowed = response.headers['access-control-allow-origin'];
-  return { ok: response.status < 300, type: m3u8 ? 'm3u8' : 'mp4', cors: allowed === '*' || allowed === origin };
+  return { status: response.status, ok: response.status < 300, type: m3u8 ? 'm3u8' : 'mp4', cors: allowed === '*' || allowed === origin };
 }
 
-const verdicts = new Map(); // 哪种地址 -> { until, type, direct, login }
+/** 浏览器不带登录信息能不能自己打开。m3u8 由页面里的程序去取，还要对方允许跨站；mp4 没有这个限制 */
+const canOpen = (seen) => !!seen && seen.ok && (seen.type === 'mp4' || seen.cors);
 
-/** 同一域名、同一格式的地址情况都一样，试过一个，别的就不用再试。万一猜错，播放页会改走转发，转发时会重新试 */
-function sortOf({ url, headers }, origin) {
+const verdicts = new Map(); // 哪种地址 -> { until, type, direct }
+
+/** 同一域名、同一格式的地址情况都一样，试过一个，别的就不用再试。万一猜错，播放页会改走转发 */
+function sortOf({ url, m3u8 }, origin) {
   const { hostname, pathname } = new URL(url);
-  return [hostname, (/\.\w{2,5}$/.exec(pathname) || [''])[0], !!headers, origin].join('|');
+  return [hostname, (/\.\w{2,5}$/.exec(pathname) || [''])[0], !!m3u8, origin].join('|');
 }
 
-/** 试一下地址是什么格式（type）、浏览器能不能自己打开（direct）、要不要登录信息（login） */
+/**
+ * 试一下地址是什么格式（type）、浏览器能不能自己打开（direct）。
+ * 只有亲眼见到不带登录信息也能打开，才让用户直接连；夸克多半要登录才给，连不上时不能当它能开
+ */
 async function tryOut(address, jar, origin) {
-  const day = 24 * 3600 * 1000;
-  // 不用登录就能开的，服务器连不上也能让用户直接连，不用等太久
-  const seen = await peek(address, origin, address.headers ? 10000 : 4000);
-  // m3u8 由页面里的程序去取，要对方允许跨站；mp4 是浏览器自己取，没有这个限制
-  if (seen && seen.ok) return { until: Date.now() + day, type: seen.type, direct: !address.headers && (seen.type === 'mp4' || seen.cors) };
-  // 服务器连不上，用户那边不一定连不上；过半小时再试
-  if (!seen && !address.headers) return { until: Date.now() + day / 48, type: /m3u8/i.test(address.url) ? 'm3u8' : 'mp4', direct: true };
-  const again = address.headers ? null : await peek({ ...address, headers: quark.loginHeaders(jar) }, origin);
-  if (!again || !again.ok) throw new QuarkError('夸克给的播放地址打不开，请稍后再试');
-  return { until: Date.now() + day, type: again.type, direct: false, login: true };
+  const both = Promise.all([peek(address, origin), peek({ ...address, headers: quark.loginHeaders(jar) }, origin)]);
+  const [free, signed] = await Promise.race([both, sleep(4000).then(() => [])]);
+  if (canOpen(free)) return { until: Date.now() + DAY, type: free.type, direct: true };
+  if (signed && signed.ok) return { until: Date.now() + DAY, type: signed.type, direct: false };
+  if (signed && signed.status < 500) throw new QuarkError(`夸克不让打开这个播放地址（${signed.status}），请稍后再试`);
+  // 这会儿连不上，先交给转发去重试
+  return { until: Date.now() + 60 * 1000, type: address.m3u8 ? 'm3u8' : 'mp4', direct: false };
 }
 
 /** fresh：不用以前试过的结果 */
 async function inspect(address, jar, origin, fresh) {
   const at = Date.now();
+  // 原文件一定要登录才能下载，不用试
+  if (address.headers) return { ...address, origin, at, type: 'mp4', direct: false, checked: true };
   const sort = sortOf(address, origin);
   let verdict = verdicts.get(sort);
   const known = !fresh && !!verdict && verdict.until > at;
@@ -417,8 +425,35 @@ async function inspect(address, jar, origin, fresh) {
     if (verdicts.size >= 100) verdicts.clear();
     verdicts.set(sort, verdict);
   }
-  const { type, direct, login } = verdict;
-  return { ...address, ...(login ? { headers: quark.loginHeaders(jar) } : {}), at, type, direct, checked: !known };
+  const { type, direct } = verdict;
+  return { ...address, ...(direct ? {} : { headers: quark.loginHeaders(jar) }), origin, at, type, direct, checked: !known };
+}
+
+let openKind = null; // 试出来浏览器能直接打开的那一种地址 { way, m3u8, host }
+let lookedAt = 0;
+
+/** 夸克给的所有地址里，有没有哪一种不用登录就能打开。有就记住，以后优先用，不占服务器带宽 */
+async function findOpen(ep, origin) {
+  return withAccount(async (jar) => {
+    const lists = await Promise.all([0, 1].map((way) => quark.playList(ep.own_fid, jar, way).catch(() => [])));
+    const tried = await Promise.all(
+      lists.flat().slice(0, 12).map(async (v) => ({ v, seen: await peek(v, origin) }))
+    );
+    const open = tried.find(({ v, seen }) => v.common && v.height >= 720 && canOpen(seen));
+    openKind = open ? { way: open.v.way, m3u8: open.v.m3u8, host: new URL(open.v.url).hostname } : null;
+    return tried.map(({ v, seen }) => ({ name: [v.name, v.m3u8 ? 'm3u8' : 'mp4'].join(' ').trim(), status: seen ? seen.status : 0, open: canOpen(seen) }));
+  });
+}
+
+/** 每天自己找一次，等一会儿再找，不和刚点开的人抢网速 */
+function lookLater(ep, { fid, origin }) {
+  if (Date.now() - lookedAt < DAY) return;
+  lookedAt = Date.now();
+  setTimeout(() => {
+    findOpen({ ...ep, own_fid: fid }, origin)
+      .then(() => openKind && addresses.clear())
+      .catch(() => {});
+  }, 20000).unref();
 }
 
 /** 取一集的播放地址；同时来的请求共用一次 */
@@ -437,13 +472,15 @@ function getAddress(ep, { fresh = false, origin = '' } = {}) {
     };
     const job = withAccount(async (jar) => {
       const found = await findAddress(ep, jar, timed);
-      return timed('试开', () => inspect(found, jar, origin, fresh));
+      const address = await timed('试开', () => inspect(found, jar, origin, fresh));
+      return address;
     })
       .then((address) => {
         address.steps = steps.join('，');
         console.log(`[own] ${ep.file_name} 取到播放地址：${address.steps}`);
         if (addresses.size >= 500) addresses.delete(addresses.keys().next().value);
         addresses.set(ep.id, address);
+        if (!address.direct) lookLater(ep, address);
         return address;
       })
       .finally(() => running.delete(ep.id));
@@ -533,5 +570,5 @@ async function startOwn() {
 
 module.exports = {
   isOwn, startOwn, list, shown, getOwnVod, readAccount, saveAccount, signIn, signOut, withAccount,
-  readShare, saveVod, refreshVod, removeVod, listAll, saveCover, readCover, getAddress, saveAhead, findEpisode, idOf
+  readShare, saveVod, refreshVod, removeVod, listAll, saveCover, readCover, getAddress, findOpen, saveAhead, findEpisode, idOf
 };

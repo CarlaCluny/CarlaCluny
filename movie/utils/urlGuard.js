@@ -423,10 +423,56 @@ async function safeRequest(rawUrl, options = {}) {
   throw new SafeUrlError('重定向次数超过限制');
 }
 
+/**
+ * 同 safeRequest，用在取视频上：迟迟没有回应就再发一次，谁先回应用谁。
+ * 视频线路时不时有一条连接一直没动静，干等到超时要好几秒
+ */
+const ASK_AT = [0, 1500, 3500];
+
+function quickRequest(rawUrl, options = {}) {
+  return new Promise((resolve, reject) => {
+    const sent = new Set();
+    let waiting = 0;
+    let over = false;
+    let timers = [];
+    const finish = (settle, value, winner) => {
+      over = true;
+      timers.forEach(clearTimeout);
+      for (const stop of sent) if (stop !== winner) stop.abort();
+      settle(value);
+    };
+    const ask = () => {
+      const stop = new AbortController();
+      sent.add(stop);
+      waiting++;
+      safeRequest(rawUrl, { ...options, signal: stop.signal }).then(
+        (response) => {
+          if (!over) return finish(resolve, response, stop);
+          if (response.data && response.data.destroy) response.data.destroy();
+        },
+        (error) => {
+          waiting--;
+          if (over) {
+            if (error.response && error.response.data && error.response.data.destroy) error.response.data.destroy();
+          } else if (error.response || !(error.code || error.request)) {
+            finish(reject, error, stop); // 被明确拒绝，再发也一样；回应里的数据流由要的人处理
+          } else if (!waiting) {
+            if (sent.size >= ASK_AT.length) return finish(reject, error, stop);
+            clearTimeout(timers[sent.size]); // 还没到下一次就断了，马上再发
+            ask();
+          }
+        }
+      );
+    };
+    timers = ASK_AT.map((delay) => setTimeout(ask, delay));
+  });
+}
+
 module.exports = {
   SafeUrlError,
   assertSafeUrl,
   safeRequest,
+  quickRequest,
   sameSite,
   warmConnection,
   isBlockedAddress,

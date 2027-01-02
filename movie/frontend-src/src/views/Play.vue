@@ -56,6 +56,8 @@ let iframeTimer = null
 let urlAt = 0 // 播放地址是什么时候从解析接口取到的，直链为 0
 let directNow = false // 自有资源正在直接连夸克播
 let relayOnly = false // 直接连没成功过，这次打开页面后都走服务器转发
+let brokenTimes = 0 // 自有资源连着断了几次
+let brokenAt = 0
 
 const lines = computed(() => parsePlayUrl(vod.value?.vod_play_url))
 const episodes = computed(() => lines.value[lineIndex.value]?.episodes || [])
@@ -202,10 +204,14 @@ function reopen() {
 /** 播不下去了：播放地址有时效，取到超过一分钟的先自动换新的 */
 function broken(message) {
   if (urlAt && Date.now() - urlAt > 60000) return reopen()
-  // 解码错误换条路也没用，其他的改走服务器再试一次
-  if (directNow && videoRef.value?.error?.code !== 3) {
-    relayOnly = true
-    return reopen()
+  // 自有资源多半是一时连不上，自动再试两次，直接连没成功的改走服务器；解码错误再试也没用
+  if (apiUrl.value === OWN_SOURCE && videoRef.value?.error?.code !== 3) {
+    if (Date.now() - brokenAt > 60000) brokenTimes = 0
+    brokenAt = Date.now()
+    if (++brokenTimes <= 2) {
+      relayOnly = relayOnly || directNow
+      return reopen()
+    }
   }
   fail(message)
 }
@@ -213,7 +219,7 @@ function onVideoError() {
   if (playerMode.value === 'native' && videoRef.value?.error) broken('这条线路播不动，换条线路或换个源试试')
 }
 
-/** 25 秒还什么都没拿到才算线路失效；拿到了就不打扰，慢一点也让它继续 */
+/** 25 秒什么都没收到才算线路失效；还在收数据就继续等，片头大、网慢时要多等一会儿 */
 function startGuard() {
   clearTimeout(guardTimer)
   guardTimer = setTimeout(() => {
@@ -505,6 +511,7 @@ watch(
           @canplay="seekStart"
           @timeupdate="onTime"
           @pause="saveProgress({ upload: true })"
+          @progress="playerMode === 'native' && videoRef?.readyState === 0 && startGuard()"
           @error="onVideoError"
         ></video>
 

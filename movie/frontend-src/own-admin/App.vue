@@ -196,7 +196,7 @@ const test = (vod) =>
     const { data } = await call('POST', `/vods/${vod.id}/test`)
     watchSaving() // 试播会转存第一集，更新一下已存的集数
     if (!data.success) throw new Error([`「${vod.name}」放不了：${data.message}`, data.detail].filter(Boolean).join('\n'))
-    const way = data.direct ? '直接连夸克，不占服务器带宽' : '由服务器转发'
+    const way = data.direct ? '直接连夸克，不占服务器带宽' : '由服务器转发，占服务器带宽'
     say([`「${vod.name}」可以播放，${way}`, data.detail].filter(Boolean).join('\n'), false, 20000)
   })
 
@@ -349,7 +349,7 @@ onUnmounted(() => {
         </label>
         <label>最多几个人同时转发<input v-model.number="settings.relayMax" type="number" min="0" max="500" /></label>
       </div>
-      <p class="tip">转发占服务器带宽，1080p 每人大约 4 Mbps，人数不要超过服务器带宽能承受的；填 0 就是不转发。</p>
+      <p class="tip">夸克多半不让用户直接连，要由服务器转发，占服务器带宽：点「试播」会写明每人占多少，人数不要超过带宽能承受的。填 0 就是不转发，直接连不上的就放不了。</p>
       <button class="primary" :disabled="!!busy" @click="saveSettings">{{ busy === 'settings' ? '保存中…' : '保存设置' }}</button>
     </section>
 

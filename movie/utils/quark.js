@@ -300,36 +300,43 @@ function playNote(list) {
     .join('，');
 }
 
+/** 一个接口给出的能放的地址，最合适的在最前面；没有时抛出 notready，内容是夸克的原话 */
+async function playList(fid, jar, way) {
+  const [path, want] = PLAY_WAYS[way];
+  const { data } = await drive(path, { method: 'POST', jar, data: { fid, ...want } });
+  const list = (data && data.video_list) || [];
+  const ready = list
+    .filter((v) => v.video_info && v.video_info.url)
+    .map(({ video_info: v, ...item }) => ({
+      way,
+      url: v.url,
+      name: item.resolution || v.resolution || '',
+      m3u8: /m3u8|mpegurl|hls/i.test(`${v.url.split('?')[0]} ${v.format} ${v.hls_type || ''}`),
+      height: Math.min(Number(v.height) || 0, Number(v.width) || 0),
+      duration: Number(v.duration) || 0,
+      finish: v.finish,
+      codec: [v.codec, v.audio && v.audio.codec].filter(Boolean).join('+'),
+      common: !/hevc|h\.?265|av1|dolby|dvh/i.test(`${v.codec} ${item.resolution} ${item.video_func_type}`)
+    }));
+  if (!ready.length) throw new QuarkError(playNote(list), 'notready');
+  // 先要所有浏览器都能放的编码，再要已经转完的，最后挑 1080p 以内最清楚的
+  return ready.sort((a, b) => b.common - a.common || (a.finish === false) - (b.finish === false) || (a.height > 1080) - (b.height > 1080) || b.height - a.height);
+}
+
 /**
- * 夸克转码好的在线播放地址 → { url, height }，浏览器不带登录信息也能打开。
+ * 夸克转码好的在线播放地址。like 是以前试出来浏览器能直接打开的那一种（同一个接口、同一个域名），有就优先用。
  * 没有时抛出 kind 为 notready 的错误，内容是夸克的原话
  */
-async function transcoded(fid, jar) {
+async function transcoded(fid, jar, like = null) {
   const notes = [];
-  for (const [path, want] of PLAY_WAYS) {
-    let list;
+  for (const way of like && like.way ? [1, 0] : [0, 1]) {
     try {
-      const { data } = await drive(path, { method: 'POST', jar, data: { fid, ...want } });
-      list = (data && data.video_list) || [];
+      const list = await playList(fid, jar, way);
+      return (like && list.find((v) => v.common && v.way === like.way && v.m3u8 === like.m3u8 && new URL(v.url).hostname === like.host)) || list[0];
     } catch (e) {
-      if (e.kind) throw e;
+      if (e.kind && e.kind !== 'notready') throw e;
       notes.push(e.message);
-      continue;
     }
-    const ready = list
-      .filter((v) => v.video_info && v.video_info.url)
-      .map(({ video_info: v, ...item }) => ({
-        url: v.url,
-        height: Math.min(Number(v.height) || 0, Number(v.width) || 0),
-        duration: Number(v.duration) || 0,
-        finish: v.finish,
-        codec: [v.codec, v.audio && v.audio.codec].filter(Boolean).join('+'),
-        common: !/hevc|h\.?265|av1|dolby|dvh/i.test(`${v.codec} ${item.resolution} ${item.video_func_type}`)
-      }));
-    // 先要所有浏览器都能放的编码，再要已经转完的，最后挑 1080p 以内最清楚的
-    ready.sort((a, b) => b.common - a.common || (a.finish === false) - (b.finish === false) || (a.height > 1080) - (b.height > 1080) || b.height - a.height);
-    if (ready.length) return ready[0];
-    notes.push(playNote(list));
   }
   throw new QuarkError(notes.join('；').slice(0, 400), 'notready');
 }
@@ -347,5 +354,5 @@ async function original(fid, jar) {
 
 module.exports = {
   BROWSER_UA, QuarkError, mergeCookies, startLogin, checkLogin, whoAmI, capacity,
-  parseShare, openShare, listVideos, saveFile, exists, findFile, transcoded, original, loginHeaders
+  parseShare, openShare, listVideos, saveFile, exists, findFile, playList, transcoded, original, loginHeaders
 };

@@ -368,11 +368,13 @@ async function findAddress(ep, jar, timed) {
 const DAY = 24 * 3600 * 1000;
 
 /** 试取开头几个字节 → { status, ok, type, cors }；连不上时为 null */
-async function peek({ url, headers }, origin) {
+async function peek({ url, headers, m3u8: list }, origin) {
   const response = await quickRequest(url, {
     timeout: 6000,
+    reuse: true,
     responseType: 'stream',
-    headers: { Range: 'bytes=0-15', Origin: origin, ...(headers || { 'User-Agent': quark.BROWSER_UA }) }
+    // 和浏览器一样：页面里的程序取 m3u8 会带上本站网址，播放器自己取 mp4 不带
+    headers: { Range: 'bytes=0-15', ...(list ? { Origin: origin } : {}), ...(headers || { 'User-Agent': quark.BROWSER_UA }) }
   }).catch((e) => e.response);
   if (!response) return null;
   const head = await new Promise((resolve) => {
@@ -400,20 +402,21 @@ function sortOf({ url, m3u8 }, origin) {
 
 /**
  * 试一下地址是什么格式（type）、浏览器能不能自己打开（direct）。
- * 只有亲眼见到不带登录信息也能打开，才让用户直接连；夸克多半要登录才给，连不上时不能当它能开
+ * 只有亲眼见到不带登录信息也能打开，才让用户直接连；夸克多半要登录才给，没回应时不能当它能开。
+ * 不能直接连的马上交给转发，不让用户等；带登录信息能不能开在后面接着试，sure 时等它试完再回答
  */
-async function tryOut(address, jar, origin) {
-  const withLogin = () => peek({ ...address, headers: quark.loginHeaders(jar) }, origin);
-  const noLogin = peek(address, origin);
-  // 夸克自己的域名两种一起试，省时间；别的域名先不带登录信息，被拒绝了再带
-  const quarkOwn = /\.quark\.cn$/.test(new URL(address.url).hostname);
-  const both = Promise.all([noLogin, quarkOwn ? withLogin() : noLogin.then((seen) => (canOpen(seen) ? null : withLogin()))]);
-  const [free, signed] = await Promise.race([both, sleep(4000).then(() => [])]);
+async function tryOut(address, jar, origin, { sure, learn }) {
+  const free = await Promise.race([peek(address, origin), sleep(4000)]);
   if (canOpen(free)) return { until: Date.now() + DAY, type: free.type, direct: true };
-  if (signed && signed.ok) return { until: Date.now() + DAY, type: signed.type, direct: false };
-  if (signed && signed.status < 500) throw new QuarkError(`夸克不让打开这个播放地址（${signed.status}），请稍后再试`);
-  // 这会儿连不上，先交给转发去重试
-  return { until: Date.now() + 60 * 1000, type: address.m3u8 ? 'm3u8' : 'mp4', direct: false };
+  const guess = { until: Date.now() + 60 * 1000, type: address.m3u8 ? 'm3u8' : 'mp4', direct: false };
+  const answer = peek({ ...address, headers: quark.loginHeaders(jar) }, origin).then((seen) => {
+    if (!seen || seen.status >= 500) return guess; // 这会儿连不上，过一分钟再试
+    if (!seen.ok) throw new QuarkError(`夸克不让打开这个播放地址（${seen.status}），请稍后再试`);
+    return { until: Date.now() + (free ? DAY : DAY / 48), type: seen.type, direct: false };
+  });
+  if (sure) return answer;
+  answer.then(learn, () => {});
+  return guess;
 }
 
 /** fresh：不用以前试过的结果 */
@@ -425,9 +428,12 @@ async function inspect(address, jar, origin, fresh) {
   let verdict = verdicts.get(sort);
   const known = !fresh && !!verdict && verdict.until > at;
   if (!known) {
-    verdict = await tryOut(address, jar, origin);
-    if (verdicts.size >= 100) verdicts.clear();
-    verdicts.set(sort, verdict);
+    const learn = (result) => {
+      if (verdicts.size >= 100) verdicts.clear();
+      verdicts.set(sort, result);
+    };
+    verdict = await tryOut(address, jar, origin, { sure: fresh, learn });
+    learn(verdict);
   }
   const { type, direct } = verdict;
   return { ...address, ...(direct ? {} : { headers: quark.loginHeaders(jar) }), origin, at, type, direct, checked: !known };

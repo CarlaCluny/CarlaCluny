@@ -168,9 +168,9 @@ async function resolveOwn({ movieUrl, fresh = false, relay = false, viewer, orig
     const direct = address.direct && !relay && settings.mode !== 'relay';
     const notes = [];
     if (detail) {
-      notes.push(`用时：${address.steps}`, await describe(address));
-      if (!address.direct) notes.push(await describeOpen({ ...ep, own_fid: address.fid }, origin));
       if (!direct && address.type === 'mp4') notes.push(await describeSpeed(ep, address));
+      if (!address.direct) notes.push(await describeOpen({ ...ep, own_fid: address.fid }, origin));
+      notes.push(`用时：${address.steps}`, await describe(address));
     }
     const result = { success: true, type: address.type, message: '获取成功', detail: detail ? notes.filter(Boolean).join('\n') : undefined };
     if (direct) return { ...result, url: address.url, direct: true, age: Math.floor((Date.now() - address.at) / 1000) };

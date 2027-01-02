@@ -346,6 +346,11 @@ label.upload input {
 }
 
 @media (max-width: 600px) {
+  /* 手机浏览器底部的工具栏会挡住下面的字 */
+  .note {
+    top: 12px;
+    bottom: auto;
+  }
   /* 小于 16px 的输入框，iPhone 点进去会自动放大页面 */
   input,
   textarea,

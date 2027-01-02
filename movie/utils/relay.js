@@ -135,7 +135,7 @@ async function describe(address) {
 async function describeOpen(ep, origin) {
   const kinds = await findOpen(ep, origin).catch(() => []);
   if (!kinds.length) return '';
-  const all = kinds.map(({ name, status, open }) => `${name} ${open ? '能开' : status || '连不上'}`).join('，');
+  const all = [...new Set(kinds.map(({ name, status, open }) => `${name} ${open ? '能开' : status || '连不上'}`))].join('，');
   return kinds.some((k) => k.open) ? `直连：有不用登录就能开的，以后优先用（${all}）` : `直连：夸克要登录才给放，用户没法直接连（${all}）`;
 }
 

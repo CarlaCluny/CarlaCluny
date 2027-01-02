@@ -232,6 +232,7 @@ async function search(api, keyword, page) {
   const list = [...new Map([...first, ...(mine.value || [])].reverse().map((v) => [String(v.vod_id !== undefined ? v.vod_id : v.id), v])).values()].reverse();
   const failed = mine.reason || others.reason;
   if (!list.length && failed) throw failed;
+  if (!list.length && enough && wanted.length) return ask(); // 有的采集源不支持一次要多个编号
   return { list, near: near && !first.length, more: enough ? ids.length > page * PAGE_SIZE : undefined, msg: others.value && others.value.msg };
 }
 
